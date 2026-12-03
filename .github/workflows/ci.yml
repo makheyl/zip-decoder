@@ -22,3 +22,35 @@ jobs:
       - run: npm ci && npm run build && npm test
         working-directory: app
       - run: cargo test --workspace
+
+  # Unsigned Windows build of every push: an installer and a portable .exe, attached to the run
+  # as the "zip-decoder-windows" artifact. Windows SmartScreen will warn ("unknown publisher")
+  # until the app is code-signed.
+  windows-build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+        working-directory: app
+      - run: npx tauri build --bundles nsis
+        working-directory: app
+      - name: Collect files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist-windows | Out-Null
+          Copy-Item target/release/bundle/nsis/*.exe dist-windows/
+          Copy-Item target/release/zip-decoder-app.exe "dist-windows/Zip Decoder (portable).exe"
+          Get-ChildItem dist-windows | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zip-decoder-windows
+          path: dist-windows/
+          if-no-files-found: error

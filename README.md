@@ -17,6 +17,8 @@ cargo run -p gen_fixtures -- --large         # write test archives to fixtures/
 cargo run -p zipdec -- list fixtures/small.zip   # also: test, extract <archive> [dest] [--password PW] [--encoding shift_jis] [--force]
 ```
 
+Windows build: every push to GitHub builds an installer and a portable `.exe` (Actions → the run → "zip-decoder-windows" artifact). They're unsigned, so Windows SmartScreen shows "unknown publisher" the first time: click **More info → Run anyway**.
+
 Desktop app (Tauri + React, needs Node 24):
 
 ```bash
