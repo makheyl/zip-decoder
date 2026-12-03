@@ -83,6 +83,18 @@ export function extract(dest: string, selection: number[] | null, allowBomb: boo
   return invoke<ReportMsg>("extract", { dest, selection, allowBomb, onEvent: channel });
 }
 
+/** Decompress and check every entry without writing anything. */
+export function testArchive(onEvent: (e: JobEvent) => void) {
+  const channel = new Channel<JobEvent>();
+  channel.onmessage = onEvent;
+  return invoke<ReportMsg>("test_archive", { onEvent: channel });
+}
+
+/** The first `maxBytes` of an entry. */
+export const preview = (index: number, maxBytes: number) => invoke<ArrayBuffer>("preview", { index, maxBytes, password: null });
+
+export const logDir = () => invoke<string>("log_dir");
+
 export const answer = (answer: Answer) => invoke<void>("answer", { answer });
 
 export const initialPath = () => invoke<string | null>("initial_path");
@@ -102,4 +114,11 @@ export function formatBytes(n: number): string {
     i++;
   } while (v >= 1024 && i < units.length - 1);
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+/** Show the system's open-file dialog for an archive; null if cancelled. */
+export async function pickArchive(): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const path = await open({ multiple: false, directory: false, filters: [{ name: "ZIP archives", extensions: ["zip", "jar", "apk"] }, { name: "All files", extensions: ["*"] }] });
+  return typeof path === "string" ? path : null;
 }

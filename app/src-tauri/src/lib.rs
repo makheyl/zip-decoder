@@ -3,7 +3,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, Response};
+use tauri::Manager;
 use zipdec_engine::{Archive, CancelToken, ConflictChoice, ConflictPolicy, ExtractRequest, Issue, OpenOptions, Progress, Prompter, Report};
 
 #[derive(Default)]
@@ -138,7 +139,10 @@ fn busy<T>(_: T) -> String {
 async fn open_archive(state: State<'_, AppState>, path: String, encoding: Option<String>) -> Result<ArchiveInfo, String> {
     let slot = state.archive.clone();
     spawn_blocking(move || {
-        let archive = Archive::open_with(&path, &OpenOptions { encoding }).map_err(|e| e.to_string())?;
+        let archive = Archive::open_with(&path, &OpenOptions { encoding }).map_err(|e| {
+            tracing::warn!(%path, error = %e, "could not open archive");
+            e.to_string()
+        })?;
         let s = archive.summary();
         let info = ArchiveInfo {
             name: archive.path().file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -167,16 +171,10 @@ async fn open_archive(state: State<'_, AppState>, path: String, encoding: Option
     .map_err(|e| e.to_string())?
 }
 
-/// Extract `selection` (entry indices; `None` = all) into `dest`, asking the window about
-/// passwords and existing files through `on_event`.
-#[tauri::command]
-async fn extract(
-    state: State<'_, AppState>,
-    dest: String,
-    selection: Option<Vec<usize>>,
-    allow_bomb: bool,
-    on_event: Channel<JobEvent>,
-) -> Result<ReportMsg, String> {
+type JobFn = dyn FnOnce(&mut Archive, &dyn zipdec_engine::ProgressSink, &CancelToken, &dyn Prompter) -> Report + Send;
+
+/// Run `job` on a worker thread with progress, cancel and questions wired to the window.
+async fn run_job(state: State<'_, AppState>, on_event: Channel<JobEvent>, dest: String, job: Box<JobFn>) -> Result<ReportMsg, String> {
     let slot = state.archive.clone();
     let cancel = CancelToken::default();
     *state.cancel.lock().unwrap() = cancel.clone();
@@ -196,8 +194,7 @@ async fn extract(
             }));
         };
         let prompter = UiPrompter { events: on_event.clone(), answers: rx };
-        let req = ExtractRequest { dest: dest.clone().into(), selection, conflict: ConflictPolicy::Ask, allow_bomb, ..Default::default() };
-        let r: Report = archive.extract(&req, &sink, &cancel, &prompter);
+        let r = job(archive, &sink, &cancel, &prompter);
         Ok(ReportMsg {
             ok: r.ok,
             skipped: issues(r.skipped),
@@ -211,6 +208,46 @@ async fn extract(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Extract `selection` (entry indices; `None` = all) into `dest`, asking the window about
+/// passwords and existing files through `on_event`.
+#[tauri::command]
+async fn extract(
+    state: State<'_, AppState>,
+    dest: String,
+    selection: Option<Vec<usize>>,
+    allow_bomb: bool,
+    on_event: Channel<JobEvent>,
+) -> Result<ReportMsg, String> {
+    let req = ExtractRequest { dest: dest.clone().into(), selection, conflict: ConflictPolicy::Ask, allow_bomb, ..Default::default() };
+    run_job(state, on_event, dest, Box::new(move |a, sink, cancel, prompter| a.extract(&req, sink, cancel, prompter))).await
+}
+
+/// Decompress and CRC-check every entry without writing anything.
+#[tauri::command]
+async fn test_archive(state: State<'_, AppState>, on_event: Channel<JobEvent>) -> Result<ReportMsg, String> {
+    run_job(state, on_event, String::new(), Box::new(|a, sink, cancel, prompter| a.test(None, sink, cancel, prompter))).await
+}
+
+/// The first `max_bytes` of an entry, for the preview pane.
+#[tauri::command]
+async fn preview(state: State<'_, AppState>, index: usize, max_bytes: usize, password: Option<String>) -> Result<Response, String> {
+    let slot = state.archive.clone();
+    spawn_blocking(move || {
+        let mut guard = slot.try_lock().map_err(busy)?;
+        let archive = guard.as_mut().ok_or("No archive is open.")?;
+        let bytes = archive.read_preview(index, max_bytes, password.as_deref().map(str::as_bytes)).map_err(|e| e.to_string())?;
+        Ok(Response::new(bytes))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Folder holding the app's log files.
+#[tauri::command]
+fn log_dir(app: tauri::AppHandle) -> Result<String, String> {
+    app.path().app_log_dir().map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string())
 }
 
 /// The window's answer to the running job's latest question.
@@ -242,7 +279,35 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open_archive, extract, answer, cancel, initial_path])
+        .setup(|app| {
+            init_logging(&app.path().app_log_dir()?);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![open_archive, extract, test_archive, preview, answer, cancel, initial_path, log_dir])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Daily log files in the app's log folder (last 7 kept); panics are logged too.
+fn init_logging(dir: &std::path::Path) {
+    let Ok(appender) = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("zip-decoder")
+        .filename_suffix("log")
+        .max_log_files(7)
+        .build(dir)
+    else {
+        return; // No log folder: run without a log file rather than fail to start.
+    };
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::sync::Mutex::new(appender))
+        .with_ansi(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .try_init();
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(%info, "panic");
+        default_hook(info);
+    }));
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Zip Decoder started");
 }

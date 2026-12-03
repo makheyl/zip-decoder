@@ -2,7 +2,9 @@
 
 A tool for opening and extracting compressed archives — ZIP, RAR, 7z and other common formats — from one place.
 
-> **Status:** early development. The engine, a dev CLI and a desktop app (open, browse, select, extract with progress and cancel, password and file-conflict prompts, zip bomb warning, damaged-archive recovery, filename encodings, Windows-safe names) work.
+> **Status:** early development. The engine, a dev CLI and a desktop app (open, browse, select, extract with progress and cancel, password and file-conflict prompts, zip bomb warning, damaged-archive recovery, filename encodings, Windows-safe names, preview, filter, integrity test, recent archives, light/dark theme) work.
+
+Shortcuts: **Ctrl/Cmd+O** open, **Ctrl/Cmd+E** extract, **Ctrl/Cmd+F** filter, **Esc** cancel. Logs are written to the app's log folder (Home screen → "Open log folder").
 
 ## Build and test
 

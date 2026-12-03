@@ -1,8 +1,10 @@
-import { useMemo } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ENCODINGS, formatBytes, type ArchiveInfo } from "../api";
-import { buildTree, subtreeEntries, type TreeNode } from "../tree";
+import { buildTree } from "../tree";
 import { FileTree } from "../components/FileTree";
+import { Preview } from "../components/Preview";
+import { ThemeToggle } from "../components/ThemeToggle";
 
 interface Props {
   info: ArchiveInfo;
@@ -11,19 +13,24 @@ interface Props {
   selected: Set<number>;
   onSelectedChange: (selected: Set<number>) => void;
   onExtract: () => void;
+  onTest: () => void;
   onClose: () => void;
   error?: string;
   encoding: string | null;
   onEncodingChange: (encoding: string | null) => void;
 }
 
-export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChange, onExtract, onClose, error, encoding, onEncodingChange }: Props) {
+export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChange, onExtract, onTest, onClose, error, encoding, onEncodingChange }: Props) {
   const tree = useMemo(() => buildTree(info.entries), [info.entries]);
   const ratio = info.totalSize > 0 ? Math.max(0, Math.round((1 - info.compressedSize / info.totalSize) * 100)) : 0;
 
-  const toggle = (node: TreeNode, on: boolean) => {
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query.trim());
+  const [focused, setFocused] = useState<number | null>(null);
+
+  const select = (entries: number[], on: boolean) => {
     const next = new Set(selected);
-    for (const i of subtreeEntries(node)) {
+    for (const i of entries) {
       if (on) next.add(i);
       else next.delete(i);
     }
@@ -40,8 +47,18 @@ export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChan
       <header className="toolbar">
         <button onClick={onClose} aria-label="Close archive">← Back</button>
         <h1 title={info.path}>{info.name}</h1>
+        <input
+          id="filter"
+          type="search"
+          placeholder="Filter files (Ctrl+F)"
+          aria-label="Filter files by name"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <ThemeToggle />
+        <button onClick={onTest} title="Check every file for errors without extracting">Test</button>
         {selected.size > 0 && <button onClick={() => onSelectedChange(new Set())}>Clear selection</button>}
-        <button className="primary" onClick={onExtract}>
+        <button className="primary" onClick={onExtract} title="Ctrl+E">
           {selected.size > 0 ? `Extract selected (${selected.size.toLocaleString()})` : "Extract all"}
         </button>
       </header>
@@ -73,7 +90,10 @@ export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChan
         </p>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      <FileTree entries={info.entries} root={tree.root} selected={selected} onToggle={toggle} />
+      <div className="archive-body">
+        <FileTree entries={info.entries} root={tree.root} selected={selected} onSelect={select} query={deferredQuery} focused={focused} onFocus={setFocused} />
+        {focused !== null && <Preview key={focused} index={focused} entry={info.entries[focused]} onClose={() => setFocused(null)} />}
+      </div>
     </main>
   );
 }

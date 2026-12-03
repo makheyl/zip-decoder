@@ -275,21 +275,39 @@ impl Archive {
         }
     }
 
-    /// Stream one entry into `out` in fixed-size chunks. The zip reader verifies the CRC at EOF.
-    fn read_one(&mut self, meta: &EntryMeta, ctx: &mut Ctx, out: &mut dyn Write) -> Result<(), EngineError> {
-        if meta.is_dir {
-            return Ok(());
-        }
-        let pw = if meta.encrypted { ctx.password.clone() } else { None };
-        let opts = ZipReadOptions::new().password(pw.as_deref());
-        let mut entry: Box<dyn Read + '_> = match &mut self.source {
+    /// A decompressing reader for one entry. The zip reader verifies the CRC when it reaches EOF.
+    fn open_entry<'s>(&'s mut self, meta: &EntryMeta, password: Option<&'s [u8]>) -> Result<Box<dyn Read + 's>, EngineError> {
+        let opts = ZipReadOptions::new().password(password);
+        Ok(match &mut self.source {
             Source::Index(zip) => Box::new(zip.by_index_with_options(meta.index, opts)?),
             Source::Scan { file, offsets } => {
                 file.seek(SeekFrom::Start(offsets[meta.index]))?;
                 let found = read_zipfile_from_stream_with_options(file, opts)?;
                 Box::new(found.ok_or_else(|| EngineError::Corrupt("entry header not found".into()))?)
             }
-        };
+        })
+    }
+
+    /// Up to `max` bytes from the start of a file entry, for a quick preview. The CRC is checked
+    /// only when the whole entry fits in `max`.
+    pub fn read_preview(&mut self, index: usize, max: usize, password: Option<&[u8]>) -> Result<Vec<u8>, EngineError> {
+        let meta = self.entries.get(index).ok_or_else(|| EngineError::Invalid(format!("no entry #{index}")))?.clone();
+        if meta.is_dir {
+            return Ok(Vec::new());
+        }
+        let pw = if meta.encrypted { password } else { None };
+        let mut out = Vec::with_capacity(max.min(meta.size as usize));
+        self.open_entry(&meta, pw)?.take(max as u64).read_to_end(&mut out).map_err(EngineError::from_read)?;
+        Ok(out)
+    }
+
+    /// Stream one entry into `out` in fixed-size chunks. The zip reader verifies the CRC at EOF.
+    fn read_one(&mut self, meta: &EntryMeta, ctx: &mut Ctx, out: &mut dyn Write) -> Result<(), EngineError> {
+        if meta.is_dir {
+            return Ok(());
+        }
+        let pw = if meta.encrypted { ctx.password.clone() } else { None };
+        let mut entry = self.open_entry(meta, pw.as_deref())?;
         let mut written: u64 = 0;
         loop {
             if ctx.cancel.is_cancelled() {

@@ -79,26 +79,73 @@ function countTotals(n: TreeNode): number {
   return total;
 }
 
-/** Entry indices in `node`'s subtree, including the node itself. */
-export function subtreeEntries(node: TreeNode): number[] {
+/** Entry indices in `node`'s subtree, including the node itself. With `keep`, only nodes in it count. */
+export function subtreeEntries(node: TreeNode, keep?: Set<TreeNode>): number[] {
   const out: number[] = [];
   const stack = [node];
   while (stack.length) {
     const n = stack.pop()!;
+    if (keep && !keep.has(n)) continue;
     if (n.entry !== undefined) out.push(n.entry);
-    if (n.children) stack.push(...n.children);
+    if (n.children) for (const c of n.children) stack.push(c);
   }
   return out;
 }
 
-/** For every folder, how many entries in its subtree are selected. One pass over the tree. */
-export function selectedCounts(root: TreeNode, selected: Set<number>): Map<TreeNode, number> {
-  const counts = new Map<TreeNode, number>();
-  const visit = (n: TreeNode): number => {
-    let c = n.entry !== undefined && selected.has(n.entry) ? 1 : 0;
-    for (const child of n.children!) c += child.isDir ? visit(child) : selected.has(child.entry!) ? 1 : 0;
-    counts.set(n, c);
-    return c;
+export interface Filtered {
+  rows: VisibleRow[];
+  /** Matching nodes plus every folder on the way to one. */
+  keep: Set<TreeNode>;
+}
+
+/** Rows whose name contains `query` (case-insensitive), with their folders, all expanded. */
+export function filterRows(root: TreeNode, query: string): Filtered {
+  const q = query.toLowerCase();
+  const keep = new Set<TreeNode>();
+  const mark = (n: TreeNode): boolean => {
+    let hit = n !== root && n.name.toLowerCase().includes(q);
+    if (n.children) for (const c of n.children) if (mark(c)) hit = true;
+    if (hit) keep.add(n);
+    return hit;
+  };
+  mark(root);
+  const rows: VisibleRow[] = [];
+  const stack: VisibleRow[] = [];
+  const pushKids = (n: TreeNode, depth: number) => {
+    for (let i = n.children!.length - 1; i >= 0; i--) if (keep.has(n.children![i])) stack.push({ node: n.children![i], depth });
+  };
+  pushKids(root, 0);
+  while (stack.length) {
+    const row = stack.pop()!;
+    rows.push(row);
+    if (row.node.isDir) pushKids(row.node, row.depth + 1);
+  }
+  return { rows, keep };
+}
+
+/** For every folder: [selected, total] entries in its subtree. With `keep`, only nodes in it count. */
+export function selectionCounts(root: TreeNode, selected: Set<number>, keep?: Set<TreeNode>): Map<TreeNode, [number, number]> {
+  const counts = new Map<TreeNode, [number, number]>();
+  const visit = (n: TreeNode): [number, number] => {
+    let sel = 0;
+    let total = 0;
+    if (n.entry !== undefined && (!keep || keep.has(n))) {
+      total++;
+      if (selected.has(n.entry)) sel++;
+    }
+    for (const c of n.children!) {
+      if (keep && !keep.has(c)) continue;
+      if (c.isDir) {
+        const [s, t] = visit(c);
+        sel += s;
+        total += t;
+      } else {
+        total++;
+        if (selected.has(c.entry!)) sel++;
+      }
+    }
+    counts.set(n, [sel, total]);
+    return [sel, total];
   };
   visit(root);
   return counts;

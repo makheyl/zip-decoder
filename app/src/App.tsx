@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import * as api from "./api";
-import type { ArchiveInfo, ProgressMsg, ReportMsg } from "./api";
+import type { ArchiveInfo, JobEvent, ProgressMsg, ReportMsg } from "./api";
+import { addRecent, applyTheme, loadRecents, loadTheme } from "./prefs";
 import { Home } from "./screens/Home";
 import { ArchiveView } from "./screens/ArchiveView";
 import { ProgressView } from "./screens/ProgressView";
@@ -11,18 +12,23 @@ import { ConflictDialog } from "./components/ConflictDialog";
 import { BombDialog } from "./components/BombDialog";
 import "./App.css";
 
+applyTheme(loadTheme());
+
 /** A question the running job is waiting on. */
 type Question = { kind: "conflict"; name: string } | { kind: "password"; name: string; wrong: boolean };
+
+export type JobMode = "extract" | "test";
 
 type Screen =
   | { kind: "home"; error?: string }
   | { kind: "archive"; info: ArchiveInfo; error?: string; bombWarning?: string }
-  | { kind: "progress"; info: ArchiveInfo; progress?: ProgressMsg; question?: Question; cancelling: boolean }
-  | { kind: "done"; info: ArchiveInfo; report: ReportMsg };
+  | { kind: "progress"; mode: JobMode; info: ArchiveInfo; progress?: ProgressMsg; question?: Question; cancelling: boolean }
+  | { kind: "done"; mode: JobMode; info: ArchiveInfo; report: ReportMsg };
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ kind: "home" });
   const [opening, setOpening] = useState(false);
+  const [recents, setRecents] = useState(loadRecents);
   // Per-archive choices; kept while moving between the archive, progress and results screens.
   const [dest, setDest] = useState("");
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
@@ -43,6 +49,7 @@ export default function App() {
         setDest(info.defaultDest);
         setSelected(new Set());
       }
+      setRecents(addRecent({ path: info.path, name: info.name }));
       setScreen({ kind: "archive", info });
     } catch (e) {
       setScreen({ kind: "home", error: api.errorText(e) });
@@ -51,20 +58,27 @@ export default function App() {
     }
   };
 
+  const pickAndOpen = async () => {
+    const path = await api.pickArchive();
+    if (path) openPath(path);
+  };
+
   const updateProgress = (patch: Partial<Extract<Screen, { kind: "progress" }>>) =>
     setScreen((s) => (s.kind === "progress" ? { ...s, ...patch } : s));
 
-  const extract = async (info: ArchiveInfo, allowBomb = false) => {
-    setScreen({ kind: "progress", info, cancelling: false });
+  const onJobEvent = (e: JobEvent) => {
+    if (e.kind === "progress") updateProgress({ progress: e });
+    else if (e.kind === "askConflict") updateProgress({ question: { kind: "conflict", name: e.name } });
+    else updateProgress({ question: { kind: "password", name: e.name, wrong: e.wrong } });
+  };
+
+  const runJob = async (mode: JobMode, info: ArchiveInfo, allowBomb = false) => {
+    setScreen({ kind: "progress", mode, info, cancelling: false });
     const selection = selected.size > 0 ? [...selected].sort((a, b) => a - b) : null;
     try {
-      const report = await api.extract(dest, selection, allowBomb, (e) => {
-        if (e.kind === "progress") updateProgress({ progress: e });
-        else if (e.kind === "askConflict") updateProgress({ question: { kind: "conflict", name: e.name } });
-        else updateProgress({ question: { kind: "password", name: e.name, wrong: e.wrong } });
-      });
+      const report = mode === "test" ? await api.testArchive(onJobEvent) : await api.extract(dest, selection, allowBomb, onJobEvent);
       if (report.bombWarning) setScreen({ kind: "archive", info, bombWarning: report.bombWarning });
-      else setScreen({ kind: "done", info, report });
+      else setScreen({ kind: "done", mode, info, report });
     } catch (e) {
       setScreen({ kind: "archive", info, error: api.errorText(e) });
     }
@@ -80,8 +94,32 @@ export default function App() {
     api.cancel();
   };
 
-  // Drag and drop anywhere in the window, plus an archive given on the command line.
+  // Keyboard shortcuts. The handler is installed once and reads the latest state through a ref.
+  const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
+  shortcuts.current = (e) => {
+    const s = screenRef.current;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (document.querySelector("dialog[open]")) return; // dialogs handle their own keys
+    if (mod && key === "o" && s.kind !== "progress") {
+      e.preventDefault();
+      pickAndOpen();
+    } else if (mod && key === "e" && s.kind === "archive") {
+      e.preventDefault();
+      runJob("extract", s.info);
+    } else if (mod && key === "f" && s.kind === "archive") {
+      e.preventDefault();
+      document.getElementById("filter")?.focus();
+    } else if (key === "escape" && s.kind === "progress" && !s.cancelling) {
+      e.preventDefault();
+      cancel();
+    }
+  };
+
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => shortcuts.current(e);
+    window.addEventListener("keydown", onKey);
+    // Drag and drop anywhere in the window, plus an archive given on the command line.
     api.initialPath().then((p) => {
       if (p) openPath(p);
     });
@@ -89,42 +127,45 @@ export default function App() {
       if (e.payload.type === "drop" && e.payload.paths.length > 0) openPath(e.payload.paths[0]);
     });
     return () => {
+      window.removeEventListener("keydown", onKey);
       unlisten.then((f) => f());
     };
   }, []);
 
   switch (screen.kind) {
     case "home":
-      return <Home onOpen={openPath} busy={opening} error={screen.error} />;
+      return <Home onPick={pickAndOpen} onOpen={openPath} busy={opening} error={screen.error} recents={recents} onRecentsChange={setRecents} />;
     case "archive":
       return (
         <>
-        <ArchiveView
-          info={screen.info}
-          error={screen.error}
-          dest={dest}
-          onDestChange={setDest}
-          selected={selected}
-          onSelectedChange={setSelected}
-          onExtract={() => extract(screen.info)}
-          onClose={() => setScreen({ kind: "home" })}
-          encoding={encoding}
-          onEncodingChange={(enc) => openPath(screen.info.path, enc)}
-        />
-        {screen.bombWarning && (
-          <BombDialog
-            warning={screen.bombWarning}
-            onProceed={() => extract(screen.info, true)}
-            onCancel={() => setScreen({ kind: "archive", info: screen.info })}
+          <ArchiveView
+            info={screen.info}
+            error={screen.error}
+            dest={dest}
+            onDestChange={setDest}
+            selected={selected}
+            onSelectedChange={setSelected}
+            onExtract={() => runJob("extract", screen.info)}
+            onTest={() => runJob("test", screen.info)}
+            onClose={() => setScreen({ kind: "home" })}
+            encoding={encoding}
+            onEncodingChange={(enc) => openPath(screen.info.path, enc)}
           />
-        )}
+          {screen.bombWarning && (
+            <BombDialog
+              warning={screen.bombWarning}
+              onProceed={() => runJob("extract", screen.info, true)}
+              onCancel={() => setScreen({ kind: "archive", info: screen.info })}
+            />
+          )}
         </>
       );
     case "progress": {
       const q = screen.question;
+      const title = `${screen.mode === "test" ? "Testing" : "Extracting"} ${screen.info.name}`;
       return (
         <>
-          <ProgressView name={screen.info.name} progress={screen.progress} cancelling={screen.cancelling} onCancel={cancel} />
+          <ProgressView title={title} progress={screen.progress} cancelling={screen.cancelling} onCancel={cancel} />
           {q?.kind === "password" && (
             <PasswordDialog key={`${q.name}:${q.wrong}`} name={q.name} wrong={q.wrong} onSubmit={(password) => reply({ kind: "password", password })} />
           )}
@@ -135,6 +176,13 @@ export default function App() {
       );
     }
     case "done":
-      return <Done report={screen.report} onBack={() => setScreen({ kind: "archive", info: screen.info })} onHome={() => setScreen({ kind: "home" })} />;
+      return (
+        <Done
+          mode={screen.mode}
+          report={screen.report}
+          onBack={() => setScreen({ kind: "archive", info: screen.info })}
+          onHome={() => setScreen({ kind: "home" })}
+        />
+      );
   }
 }

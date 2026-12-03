@@ -100,3 +100,21 @@ fn cancelling_a_conflict_question_stops_the_run() {
     assert!(r.cancelled);
     assert_eq!(script.asked.borrow().len(), 1);
 }
+
+#[test]
+fn preview_reads_a_capped_prefix_and_needs_passwords() {
+    let (_tmp, path) = fixture(gen_fixtures::small);
+    let mut a = Archive::open(&path).unwrap();
+    let idx = |a: &Archive, n: &str| a.entries().iter().find(|e| e.name == n).unwrap().index;
+    let deflate = idx(&a, "deflate.txt");
+    let full = gen_fixtures::small_files().into_iter().find(|f| f.0 == "deflate.txt").unwrap().2;
+    assert_eq!(a.read_preview(deflate, 1 << 20, None).unwrap(), full);
+    assert_eq!(a.read_preview(deflate, 10, None).unwrap(), &full[..10]);
+    assert!(a.read_preview(idx(&a, "empty-dir/"), 10, None).unwrap().is_empty());
+    assert!(a.read_preview(999, 10, None).is_err());
+
+    let (_tmp, path) = fixture(gen_fixtures::aes);
+    let mut a = Archive::open(&path).unwrap();
+    assert!(matches!(a.read_preview(0, 100, None), Err(EngineError::PasswordRequired)));
+    assert_eq!(a.read_preview(0, 100, Some(gen_fixtures::PASSWORD.as_bytes())).unwrap(), gen_fixtures::SECRET_TEXT);
+}

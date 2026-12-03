@@ -28,12 +28,21 @@ test("100k entries build quickly", () => {
 });
 
 test("selection helpers: totals, subtree entries, per-folder counts", async () => {
-  const { selectedCounts, subtreeEntries } = await import("../src/tree.ts");
+  const { selectionCounts, subtreeEntries } = await import("../src/tree.ts");
   const { root } = buildTree([row("a/", true), row("a/x.txt"), row("a/b/y.txt"), row("top.txt")]);
   const a = root.children![0];
   assert.equal(a.total, 3);
   assert.deepEqual(subtreeEntries(a).sort(), [0, 1, 2]);
-  const counts = selectedCounts(root, new Set([2, 3]));
-  assert.equal(counts.get(a), 1);
-  assert.equal(counts.get(root), 2);
+  const counts = selectionCounts(root, new Set([2, 3]));
+  assert.deepEqual(counts.get(a), [1, 3]);
+  assert.deepEqual(counts.get(root), [2, 4]);
+});
+
+test("filterRows keeps matches and their folders, and scopes selection to them", async () => {
+  const { filterRows, subtreeEntries } = await import("../src/tree.ts");
+  const { root } = buildTree([row("docs/a.txt"), row("docs/b.jpg"), row("img/c.JPG"), row("readme.md")]);
+  const { rows, keep } = filterRows(root, "jpg");
+  assert.deepEqual(rows.map((r) => [r.node.path, r.depth]), [["docs", 0], ["docs/b.jpg", 1], ["img", 0], ["img/c.JPG", 1]]);
+  assert.deepEqual(subtreeEntries(root, keep).sort(), [1, 2], "select-all while filtering picks only matches");
+  assert.equal(filterRows(root, "nothing").rows.length, 0);
 });
