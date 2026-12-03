@@ -89,6 +89,11 @@ impl Archive {
         &self.path
     }
 
+    /// A folder next to the archive, named after it: `dir/photos.zip` -> `dir/photos`.
+    pub fn default_dest(&self) -> PathBuf {
+        self.path.with_extension("")
+    }
+
     pub fn summary(&self) -> &Summary {
         &self.summary
     }

@@ -39,3 +39,4 @@ tmp/
 /target/
 fixtures/
 .cargo/config.toml
+app/src-tauri/gen/

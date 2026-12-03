@@ -2,7 +2,7 @@
 
 A tool for opening and extracting compressed archives — ZIP, RAR, 7z and other common formats — from one place.
 
-> **Status:** early development. The extraction engine and a dev CLI work; the desktop app is next.
+> **Status:** early development. The engine, a dev CLI and a basic desktop app (open, browse, extract all, progress, cancel) work.
 
 ## Build and test
 
@@ -13,6 +13,14 @@ cargo test --workspace                       # engine tests
 cargo test --release -- --ignored            # 4.5 GiB ZIP64 test
 cargo run -p gen_fixtures -- --large         # write test archives to fixtures/
 cargo run -p zipdec -- list fixtures/small.zip   # also: test, extract <archive> [dest] [--password PW]
+```
+
+Desktop app (Tauri + React, needs Node 24):
+
+```bash
+cd app && npm install
+npm run tauri dev            # run the app
+npm test                     # frontend tests
 ```
 
 ## Planned formats

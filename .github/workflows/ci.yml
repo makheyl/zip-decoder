@@ -13,6 +13,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # The Tauri crate embeds app/dist at compile time, so build the frontend first.
+      - run: npm ci && npm run build && npm test
+        working-directory: app
       - run: cargo test --workspace

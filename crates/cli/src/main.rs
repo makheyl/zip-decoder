@@ -38,7 +38,7 @@ fn main() -> ExitCode {
         }
         "test" => archive.test(password.as_deref(), &progress, &cancel),
         "extract" => {
-            let dest = args.get(2).map(Into::into).unwrap_or_else(|| archive.path().with_extension(""));
+            let dest = args.get(2).map(Into::into).unwrap_or_else(|| archive.default_dest());
             archive.extract(&ExtractRequest { dest, password, ..Default::default() }, &progress, &cancel)
         }
         _ => {
