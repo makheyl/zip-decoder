@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["crates/engine", "crates/cli", "scripts/gen_fixtures"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+

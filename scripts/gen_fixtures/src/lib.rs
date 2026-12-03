@@ -1,0 +1,135 @@
+//! Builds the test archives. Used by the engine tests and by the `gen_fixtures` binary.
+
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
+use zip::write::SimpleFileOptions;
+use zip::{AesMode, CompressionMethod, DateTime, ZipWriter};
+
+pub const PASSWORD: &str = "s3cret";
+
+/// 2020-01-02 03:04:06 local time (ZIP stores even seconds only).
+pub fn fixed_time() -> DateTime {
+    DateTime::from_date_and_time(2020, 1, 2, 3, 4, 6).unwrap()
+}
+
+fn opts() -> SimpleFileOptions {
+    SimpleFileOptions::default().last_modified_time(fixed_time())
+}
+
+fn writer(path: &Path) -> io::Result<ZipWriter<BufWriter<File>>> {
+    Ok(ZipWriter::new(BufWriter::new(File::create(path)?)))
+}
+
+/// Contents used by `small`: (name, method, bytes).
+pub fn small_files() -> Vec<(&'static str, CompressionMethod, Vec<u8>)> {
+    let text = b"Hello from Zip Decoder.\n".repeat(200);
+    vec![
+        ("stored.txt", CompressionMethod::Stored, b"stored, not compressed\n".to_vec()),
+        ("deflate.txt", CompressionMethod::Deflated, text.clone()),
+        ("nested/deeper/bzip2.txt", CompressionMethod::Bzip2, text.clone()),
+        ("nested/zstd.txt", CompressionMethod::Zstd, text.clone()),
+        ("nested/xz.txt", CompressionMethod::Xz, text),
+        ("utf8-名前.txt", CompressionMethod::Deflated, "unicode name\n".as_bytes().to_vec()),
+    ]
+}
+
+/// Mixed compression methods, nested folders and one empty folder.
+pub fn small(path: &Path) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    z.add_directory("empty-dir/", opts())?;
+    for (name, method, data) in small_files() {
+        z.start_file(name, opts().compression_method(method))?;
+        z.write_all(&data)?;
+    }
+    z.set_comment("small fixture")?;
+    z.finish()?;
+    Ok(())
+}
+
+/// `n` tiny stored files: more than 65,535 entries forces ZIP64.
+pub fn many_entries(path: &Path, n: usize) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    let o = opts().compression_method(CompressionMethod::Stored);
+    for i in 0..n {
+        z.start_file(format!("d{:03}/f{i:06}.txt", i % 1000), o)?;
+        z.write_all(b"x")?;
+    }
+    z.finish()?;
+    Ok(())
+}
+
+/// One entry of `size` zero bytes, ZIP64 when over 4 GiB. Compresses to a few MB.
+pub fn zip64_large(path: &Path, size: u64) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    let o = opts().compression_method(CompressionMethod::Deflated).compression_level(Some(1)).large_file(true);
+    z.start_file("zeros.bin", o)?;
+    let chunk = vec![0u8; 1 << 20];
+    let mut left = size;
+    while left > 0 {
+        let n = left.min(chunk.len() as u64) as usize;
+        z.write_all(&chunk[..n])?;
+        left -= n as u64;
+    }
+    z.finish()?;
+    Ok(())
+}
+
+pub const SECRET_TEXT: &[u8] = b"top secret contents\n";
+
+pub fn aes(path: &Path) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    z.start_file("secret.txt", opts().with_aes_encryption(AesMode::Aes256, PASSWORD))?;
+    z.write_all(SECRET_TEXT)?;
+    z.finish()?;
+    Ok(())
+}
+
+pub fn zipcrypto(path: &Path) -> zip::result::ZipResult<()> {
+    use zip::unstable::write::FileOptionsExt;
+    let mut z = writer(path)?;
+    let o = FileOptionsExt::with_deprecated_encryption(opts(), PASSWORD.as_bytes())?;
+    z.start_file("secret.txt", o)?;
+    z.write_all(SECRET_TEXT)?;
+    z.finish()?;
+    Ok(())
+}
+
+/// Entries that try to escape the destination, plus one safe file.
+pub const SLIP_NAMES: &[&str] = &["../evil.txt", "a/../../evil2.txt", "/abs-evil.txt", "..\\win-evil.txt", "C:/drive-evil.txt"];
+
+pub fn zip_slip(path: &Path) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    for name in SLIP_NAMES {
+        z.start_file_with_options(opts().name(name.as_bytes()))?;
+        z.write_all(b"should never be written\n")?;
+    }
+    z.start_file("ok.txt", opts())?;
+    z.write_all(b"fine\n")?;
+    z.finish()?;
+    Ok(())
+}
+
+/// Two stored files; one byte of `bad.txt`'s data is flipped so its CRC fails.
+pub fn corrupt_crc(path: &Path) -> zip::result::ZipResult<()> {
+    let o = opts().compression_method(CompressionMethod::Stored);
+    let mut z = writer(path)?;
+    z.start_file("good.txt", o)?;
+    z.write_all(b"good data\n")?;
+    z.start_file("bad.txt", o)?;
+    z.write_all(b"CORRUPT-ME data\n")?;
+    z.finish()?;
+    let mut bytes = std::fs::read(path)?;
+    let pos = bytes.windows(10).position(|w| w == b"CORRUPT-ME").expect("marker");
+    bytes[pos] ^= 0xFF;
+    std::fs::write(path, bytes)?;
+    Ok(())
+}
+
+/// The `small` archive cut in half: the central directory is gone.
+pub fn truncated(path: &Path) -> zip::result::ZipResult<()> {
+    small(path)?;
+    let bytes = std::fs::read(path)?;
+    std::fs::write(path, &bytes[..bytes.len() / 2])?;
+    Ok(())
+}

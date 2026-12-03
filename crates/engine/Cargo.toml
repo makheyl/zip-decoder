@@ -1,0 +1,17 @@
+[package]
+name = "zipdec-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+thiserror = "2.0.21"
+tracing = "0.1.44"
+zip = "9.9"
+
+[dev-dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+gen_fixtures = { path = "../../scripts/gen_fixtures" }
+tempfile = "3.27.0"
+zip = "9.9"

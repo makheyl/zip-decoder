@@ -34,3 +34,8 @@ obj/
 extracted/
 output/
 tmp/
+
+# Rust
+/target/
+fixtures/
+.cargo/config.toml
