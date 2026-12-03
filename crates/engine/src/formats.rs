@@ -9,6 +9,12 @@ use chrono::{Local, NaiveDateTime, TimeZone};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
+// UnRAR's C++ code calls advapi32 (CryptGenRandom, RegOpenKeyExW, OpenProcessToken) but the
+// unrar_sys crate doesn't link it, so Windows builds fail without this.
+#[cfg(windows)]
+#[link(name = "advapi32")]
+unsafe extern "system" {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Codec {
     None,
