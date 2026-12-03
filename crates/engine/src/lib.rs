@@ -6,7 +6,7 @@ mod extract;
 mod paths;
 mod progress;
 
-pub use archive::{Archive, EntryMeta, Summary};
+pub use archive::{Archive, EntryMeta, OpenOptions, Summary};
 pub use error::EngineError;
 pub use extract::{ConflictChoice, ConflictPolicy, ExtractRequest, Issue, Prompter, Report};
 pub use progress::{CancelToken, Progress, ProgressSink};

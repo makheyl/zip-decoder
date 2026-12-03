@@ -2,7 +2,7 @@
 
 A tool for opening and extracting compressed archives — ZIP, RAR, 7z and other common formats — from one place.
 
-> **Status:** early development. The engine, a dev CLI and a desktop app (open, browse, select, extract with progress and cancel, password and file-conflict prompts) work.
+> **Status:** early development. The engine, a dev CLI and a desktop app (open, browse, select, extract with progress and cancel, password and file-conflict prompts, zip bomb warning, damaged-archive recovery, filename encodings, Windows-safe names) work.
 
 ## Build and test
 
@@ -12,7 +12,7 @@ Needs [Rust](https://rustup.rs).
 cargo test --workspace                       # engine tests
 cargo test --release -- --ignored            # 4.5 GiB ZIP64 test
 cargo run -p gen_fixtures -- --large         # write test archives to fixtures/
-cargo run -p zipdec -- list fixtures/small.zip   # also: test, extract <archive> [dest] [--password PW]
+cargo run -p zipdec -- list fixtures/small.zip   # also: test, extract <archive> [dest] [--password PW] [--encoding shift_jis] [--force]
 ```
 
 Desktop app (Tauri + React, needs Node 24):

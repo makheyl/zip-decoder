@@ -13,6 +13,8 @@ export interface ArchiveInfo {
   fileCount: number;
   encryptedCount: number;
   comment: string;
+  /** The archive's index was damaged; entries were found by scanning the file. */
+  recovered: boolean;
   entries: EntryRow[];
 }
 
@@ -34,12 +36,33 @@ export interface ReportMsg {
   ok: number;
   skipped: Issue[];
   failed: Issue[];
+  /** Saved under another name (not allowed on this system); `reason` is the new path. */
+  renamed: Issue[];
   cancelled: boolean;
   bytes: number;
   dest: string;
+  /** Set when nothing was extracted because it looks like a zip bomb. */
+  bombWarning: string | null;
 }
 
-export const openArchive = (path: string) => invoke<ArchiveInfo>("open_archive", { path });
+/** `encoding`: WHATWG label for non-UTF-8 names, or null for the ZIP default (CP437). */
+export const openArchive = (path: string, encoding: string | null = null) => invoke<ArchiveInfo>("open_archive", { path, encoding });
+
+/** Filename encodings offered for archives made on non-UTF-8 systems. */
+export const ENCODINGS: { label: string | null; name: string }[] = [
+  { label: null, name: "Automatic (UTF-8 / DOS)" },
+  { label: "shift_jis", name: "Japanese (Shift_JIS)" },
+  { label: "gbk", name: "Chinese Simplified (GBK)" },
+  { label: "big5", name: "Chinese Traditional (Big5)" },
+  { label: "euc-kr", name: "Korean (EUC-KR)" },
+  { label: "windows-1251", name: "Cyrillic (Windows-1251)" },
+  { label: "ibm866", name: "Cyrillic DOS (CP866)" },
+  { label: "windows-1252", name: "Western (Windows-1252)" },
+  { label: "windows-1250", name: "Central European (Windows-1250)" },
+  { label: "windows-1253", name: "Greek (Windows-1253)" },
+  { label: "windows-1254", name: "Turkish (Windows-1254)" },
+  { label: "windows-874", name: "Thai (Windows-874)" },
+];
 
 export type JobEvent =
   | ({ kind: "progress" } & ProgressMsg)
@@ -54,10 +77,10 @@ export type Answer =
   | { kind: "cancel" };
 
 /** `selection`: entry indices, or null for everything. */
-export function extract(dest: string, selection: number[] | null, onEvent: (e: JobEvent) => void) {
+export function extract(dest: string, selection: number[] | null, allowBomb: boolean, onEvent: (e: JobEvent) => void) {
   const channel = new Channel<JobEvent>();
   channel.onmessage = onEvent;
-  return invoke<ReportMsg>("extract", { dest, selection, onEvent: channel });
+  return invoke<ReportMsg>("extract", { dest, selection, allowBomb, onEvent: channel });
 }
 
 export const answer = (answer: Answer) => invoke<void>("answer", { answer });

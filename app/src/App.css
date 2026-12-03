@@ -133,3 +133,22 @@ dialog input[type="password"] {
   color: var(--text);
 }
 .file-name { font-weight: 600; word-break: break-all; }
+
+select {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.warning {
+  margin: 0.5rem 1rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid #d9a400;
+  background: rgb(217 164 0 / 0.12);
+  font-size: 0.9rem;
+}
+button.danger { color: var(--danger); border-color: var(--danger); }

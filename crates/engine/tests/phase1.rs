@@ -130,13 +130,6 @@ fn crc_mismatch_is_reported_and_leaves_no_file() {
 }
 
 #[test]
-fn truncated_archive_is_an_error_not_a_panic() {
-    let (_tmp, path) = fixture(gen_fixtures::truncated);
-    let err = Archive::open(&path).err().expect("truncated archive should not open (recovery is Phase 4)");
-    assert!(err.to_string().contains("ZIP"), "{err}");
-}
-
-#[test]
 fn cancel_stops_cleanly() {
     let (tmp, path) = fixture(|p| gen_fixtures::many_entries(p, 5_000));
     let cancel = CancelToken::default();

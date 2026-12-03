@@ -13,6 +13,10 @@ fn main() -> zip::result::ZipResult<()> {
     gen_fixtures::zip_slip(&dir.join("zip_slip.zip"))?;
     gen_fixtures::corrupt_crc(&dir.join("corrupt_crc.zip"))?;
     gen_fixtures::truncated(&dir.join("truncated.zip"))?;
+    gen_fixtures::damaged_index(&dir.join("damaged_index.zip"))?;
+    gen_fixtures::shift_jis(&dir.join("shift_jis.zip"))?;
+    gen_fixtures::windows_unsafe(&dir.join("windows_unsafe.zip"))?;
+    gen_fixtures::bomb(&dir.join("bomb_1g.zip"))?;
     if std::env::args().any(|a| a == "--large") {
         gen_fixtures::zip64_large(&dir.join("zip64_4_5g.zip"), 4_608 << 20)?;
     }

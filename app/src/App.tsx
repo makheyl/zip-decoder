@@ -8,6 +8,7 @@ import { ProgressView } from "./screens/ProgressView";
 import { Done } from "./screens/Done";
 import { PasswordDialog } from "./components/PasswordDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
+import { BombDialog } from "./components/BombDialog";
 import "./App.css";
 
 /** A question the running job is waiting on. */
@@ -15,7 +16,7 @@ type Question = { kind: "conflict"; name: string } | { kind: "password"; name: s
 
 type Screen =
   | { kind: "home"; error?: string }
-  | { kind: "archive"; info: ArchiveInfo; error?: string }
+  | { kind: "archive"; info: ArchiveInfo; error?: string; bombWarning?: string }
   | { kind: "progress"; info: ArchiveInfo; progress?: ProgressMsg; question?: Question; cancelling: boolean }
   | { kind: "done"; info: ArchiveInfo; report: ReportMsg };
 
@@ -25,16 +26,23 @@ export default function App() {
   // Per-archive choices; kept while moving between the archive, progress and results screens.
   const [dest, setDest] = useState("");
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const [encoding, setEncoding] = useState<string | null>(null);
   const screenRef = useRef(screen);
   screenRef.current = screen;
 
-  const openPath = async (path: string) => {
+  /** Open an archive. Re-opening the same one with another `enc` keeps the destination and selection. */
+  const openPath = async (path: string, enc: string | null = null) => {
     if (screenRef.current.kind === "progress") return;
+    const current = screenRef.current;
+    const reopening = current.kind === "archive" && current.info.path === path;
     setOpening(true);
     try {
-      const info = await api.openArchive(path);
-      setDest(info.defaultDest);
-      setSelected(new Set());
+      const info = await api.openArchive(path, enc);
+      setEncoding(enc);
+      if (!reopening) {
+        setDest(info.defaultDest);
+        setSelected(new Set());
+      }
       setScreen({ kind: "archive", info });
     } catch (e) {
       setScreen({ kind: "home", error: api.errorText(e) });
@@ -46,16 +54,17 @@ export default function App() {
   const updateProgress = (patch: Partial<Extract<Screen, { kind: "progress" }>>) =>
     setScreen((s) => (s.kind === "progress" ? { ...s, ...patch } : s));
 
-  const extract = async (info: ArchiveInfo) => {
+  const extract = async (info: ArchiveInfo, allowBomb = false) => {
     setScreen({ kind: "progress", info, cancelling: false });
     const selection = selected.size > 0 ? [...selected].sort((a, b) => a - b) : null;
     try {
-      const report = await api.extract(dest, selection, (e) => {
+      const report = await api.extract(dest, selection, allowBomb, (e) => {
         if (e.kind === "progress") updateProgress({ progress: e });
         else if (e.kind === "askConflict") updateProgress({ question: { kind: "conflict", name: e.name } });
         else updateProgress({ question: { kind: "password", name: e.name, wrong: e.wrong } });
       });
-      setScreen({ kind: "done", info, report });
+      if (report.bombWarning) setScreen({ kind: "archive", info, bombWarning: report.bombWarning });
+      else setScreen({ kind: "done", info, report });
     } catch (e) {
       setScreen({ kind: "archive", info, error: api.errorText(e) });
     }
@@ -89,6 +98,7 @@ export default function App() {
       return <Home onOpen={openPath} busy={opening} error={screen.error} />;
     case "archive":
       return (
+        <>
         <ArchiveView
           info={screen.info}
           error={screen.error}
@@ -98,7 +108,17 @@ export default function App() {
           onSelectedChange={setSelected}
           onExtract={() => extract(screen.info)}
           onClose={() => setScreen({ kind: "home" })}
+          encoding={encoding}
+          onEncodingChange={(enc) => openPath(screen.info.path, enc)}
         />
+        {screen.bombWarning && (
+          <BombDialog
+            warning={screen.bombWarning}
+            onProceed={() => extract(screen.info, true)}
+            onCancel={() => setScreen({ kind: "archive", info: screen.info })}
+          />
+        )}
+        </>
       );
     case "progress": {
       const q = screen.question;

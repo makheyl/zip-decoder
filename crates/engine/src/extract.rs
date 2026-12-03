@@ -1,13 +1,14 @@
-use crate::archive::{Archive, EntryMeta};
+use crate::archive::{Archive, EntryMeta, Source};
 use crate::paths::{part_path, safe_relative_path, unique_path};
 use crate::progress::{CancelToken, ProgressSink, Tracker};
 use crate::EngineError;
 use chrono::{Local, NaiveDateTime, TimeZone};
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use zip::ZipReadOptions;
+use zip::read::read_zipfile_from_stream_with_options;
 
 const BUF_SIZE: usize = 1 << 20;
 
@@ -51,6 +52,8 @@ pub struct ExtractRequest {
     pub selection: Option<Vec<usize>>,
     pub conflict: ConflictPolicy,
     pub password: Option<Vec<u8>>,
+    /// Extract even if [`Archive::bomb_warning`] flags the selection.
+    pub allow_bomb: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -65,8 +68,14 @@ pub struct Report {
     pub ok: usize,
     pub skipped: Vec<Issue>,
     pub failed: Vec<Issue>,
+    /// Extracted under a different name because the original isn't allowed on this system;
+    /// `reason` holds the new relative path.
+    pub renamed: Vec<Issue>,
     pub cancelled: bool,
     pub bytes: u64,
+    /// Set when nothing was extracted because the selection looks like a zip bomb and
+    /// `allow_bomb` was false. Show it to the user and retry with `allow_bomb` if they agree.
+    pub bomb_warning: Option<String>,
 }
 
 impl Report {
@@ -77,6 +86,8 @@ impl Report {
 
 enum Outcome {
     Done,
+    /// Done, but saved under this relative path instead of the entry's own name.
+    Renamed(String),
     Skipped(String),
 }
 
@@ -96,6 +107,11 @@ impl Archive {
     /// Extract entries to `req.dest`. Per-entry problems go into the report; this never aborts early
     /// except on cancel.
     pub fn extract(&mut self, req: &ExtractRequest, sink: &dyn ProgressSink, cancel: &CancelToken, prompter: &dyn Prompter) -> Report {
+        if !req.allow_bomb {
+            if let Some(w) = self.bomb_warning(req.selection.as_deref()) {
+                return Report { bomb_warning: Some(w), ..Report::default() };
+            }
+        }
         self.run(req.selection.as_deref(), req.password.clone(), Some(&req.dest), req.conflict, sink, cancel, prompter)
     }
 
@@ -146,6 +162,10 @@ impl Archive {
             ctx.tracker.finish_entry();
             match result {
                 Ok(Outcome::Done) => report.ok += 1,
+                Ok(Outcome::Renamed(to)) => {
+                    report.ok += 1;
+                    report.renamed.push(Issue { name: meta.name, reason: to });
+                }
                 Ok(Outcome::Skipped(reason)) => report.skipped.push(Issue { name: meta.name, reason }),
                 Err(EngineError::Cancelled) => {
                     report.cancelled = true;
@@ -169,7 +189,7 @@ impl Archive {
     }
 
     fn extract_one(&mut self, meta: &EntryMeta, dest: &Path, ctx: &mut Ctx) -> Result<Outcome, EngineError> {
-        let rel = match safe_relative_path(&meta.name) {
+        let (rel, sanitized) = match safe_relative_path(&meta.name, cfg!(windows)) {
             Ok(r) => r,
             Err(e) => return Ok(Outcome::Skipped(e.to_string())),
         };
@@ -209,13 +229,18 @@ impl Archive {
             }
             result
         })?;
-        if let Outcome::Done = outcome {
-            fs::rename(&part, &target)?;
-            if let Some(t) = meta.modified.and_then(to_systime) {
-                let _ = set_mtime(&target, t);
-            }
+        if !matches!(outcome, Outcome::Done) {
+            return Ok(outcome);
         }
-        Ok(outcome)
+        fs::rename(&part, &target)?;
+        if let Some(t) = meta.modified.and_then(to_systime) {
+            let _ = set_mtime(&target, t);
+        }
+        if sanitized {
+            let rel = target.strip_prefix(dest).unwrap_or(&target);
+            return Ok(Outcome::Renamed(rel.to_string_lossy().into_owned()));
+        }
+        Ok(Outcome::Done)
     }
 
     /// Run `attempt`, asking for a (new) password and retrying while an encrypted entry fails
@@ -255,8 +280,16 @@ impl Archive {
         if meta.is_dir {
             return Ok(());
         }
-        let pw = if meta.encrypted { ctx.password.as_deref() } else { None };
-        let mut entry = self.zip.by_index_with_options(meta.index, ZipReadOptions::new().password(pw))?;
+        let pw = if meta.encrypted { ctx.password.clone() } else { None };
+        let opts = ZipReadOptions::new().password(pw.as_deref());
+        let mut entry: Box<dyn Read + '_> = match &mut self.source {
+            Source::Index(zip) => Box::new(zip.by_index_with_options(meta.index, opts)?),
+            Source::Scan { file, offsets } => {
+                file.seek(SeekFrom::Start(offsets[meta.index]))?;
+                let found = read_zipfile_from_stream_with_options(file, opts)?;
+                Box::new(found.ok_or_else(|| EngineError::Corrupt("entry header not found".into()))?)
+            }
+        };
         let mut written: u64 = 0;
         loop {
             if ctx.cancel.is_cancelled() {

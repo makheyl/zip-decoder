@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { formatBytes, type ArchiveInfo } from "../api";
+import { ENCODINGS, formatBytes, type ArchiveInfo } from "../api";
 import { buildTree, subtreeEntries, type TreeNode } from "../tree";
 import { FileTree } from "../components/FileTree";
 
@@ -13,9 +13,11 @@ interface Props {
   onExtract: () => void;
   onClose: () => void;
   error?: string;
+  encoding: string | null;
+  onEncodingChange: (encoding: string | null) => void;
 }
 
-export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChange, onExtract, onClose, error }: Props) {
+export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChange, onExtract, onClose, error, encoding, onEncodingChange }: Props) {
   const tree = useMemo(() => buildTree(info.entries), [info.entries]);
   const ratio = info.totalSize > 0 ? Math.max(0, Math.round((1 - info.compressedSize / info.totalSize) * 100)) : 0;
 
@@ -53,8 +55,23 @@ export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChan
           <span className="muted">Extract to</span> <span title={dest}>{dest}</span>
           <button className="small" onClick={pickDest}>Change…</button>
         </div>
+        <div>
+          <label>
+            <span className="muted">Filename encoding</span>{" "}
+            <select value={encoding ?? ""} onChange={(e) => onEncodingChange(e.target.value || null)}>
+              {ENCODINGS.map((enc) => (
+                <option key={enc.label ?? ""} value={enc.label ?? ""}>{enc.name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
         {info.comment && <div className="comment"><span className="muted">Comment</span> {info.comment}</div>}
       </section>
+      {info.recovered && (
+        <p className="warning" role="status">
+          This archive is damaged: its index is missing, so these files were found by scanning it. Some may be incomplete or fail to extract.
+        </p>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       <FileTree entries={info.entries} root={tree.root} selected={selected} onToggle={toggle} />
     </main>

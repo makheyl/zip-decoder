@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
-use zipdec_engine::{Archive, CancelToken, ConflictChoice, ConflictPolicy, ExtractRequest, Issue, Progress, Prompter, Report};
+use zipdec_engine::{Archive, CancelToken, ConflictChoice, ConflictPolicy, ExtractRequest, Issue, OpenOptions, Progress, Prompter, Report};
 
 #[derive(Default)]
 struct AppState {
@@ -91,6 +91,8 @@ struct ArchiveInfo {
     file_count: usize,
     encrypted_count: usize,
     comment: String,
+    /// The archive's index was damaged; entries were found by scanning.
+    recovered: bool,
     entries: Vec<EntryRow>,
 }
 
@@ -111,9 +113,11 @@ struct ReportMsg {
     ok: usize,
     skipped: Vec<IssueMsg>,
     failed: Vec<IssueMsg>,
+    renamed: Vec<IssueMsg>,
     cancelled: bool,
     bytes: u64,
     dest: String,
+    bomb_warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -131,10 +135,10 @@ fn busy<T>(_: T) -> String {
 }
 
 #[tauri::command]
-async fn open_archive(state: State<'_, AppState>, path: String) -> Result<ArchiveInfo, String> {
+async fn open_archive(state: State<'_, AppState>, path: String, encoding: Option<String>) -> Result<ArchiveInfo, String> {
     let slot = state.archive.clone();
     spawn_blocking(move || {
-        let archive = Archive::open(&path).map_err(|e| e.to_string())?;
+        let archive = Archive::open_with(&path, &OpenOptions { encoding }).map_err(|e| e.to_string())?;
         let s = archive.summary();
         let info = ArchiveInfo {
             name: archive.path().file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -145,6 +149,7 @@ async fn open_archive(state: State<'_, AppState>, path: String) -> Result<Archiv
             file_count: s.file_count,
             encrypted_count: s.encrypted_count,
             comment: s.comment.clone(),
+            recovered: s.recovered,
             entries: archive
                 .entries()
                 .iter()
@@ -169,6 +174,7 @@ async fn extract(
     state: State<'_, AppState>,
     dest: String,
     selection: Option<Vec<usize>>,
+    allow_bomb: bool,
     on_event: Channel<JobEvent>,
 ) -> Result<ReportMsg, String> {
     let slot = state.archive.clone();
@@ -190,9 +196,18 @@ async fn extract(
             }));
         };
         let prompter = UiPrompter { events: on_event.clone(), answers: rx };
-        let req = ExtractRequest { dest: dest.clone().into(), selection, conflict: ConflictPolicy::Ask, ..Default::default() };
+        let req = ExtractRequest { dest: dest.clone().into(), selection, conflict: ConflictPolicy::Ask, allow_bomb, ..Default::default() };
         let r: Report = archive.extract(&req, &sink, &cancel, &prompter);
-        Ok(ReportMsg { ok: r.ok, skipped: issues(r.skipped), failed: issues(r.failed), cancelled: r.cancelled, bytes: r.bytes, dest })
+        Ok(ReportMsg {
+            ok: r.ok,
+            skipped: issues(r.skipped),
+            failed: issues(r.failed),
+            renamed: issues(r.renamed),
+            cancelled: r.cancelled,
+            bytes: r.bytes,
+            dest,
+            bomb_warning: r.bomb_warning,
+        })
     })
     .await
     .map_err(|e| e.to_string())?

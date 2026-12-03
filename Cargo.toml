@@ -13,3 +13,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Optimize dependencies in debug builds: zip codecs are very slow unoptimized.
+[profile.dev.package."*"]
+opt-level = 2

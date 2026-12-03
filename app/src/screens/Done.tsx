@@ -5,6 +5,7 @@ const MAX_LISTED = 500;
 
 export function Done({ report, onBack, onHome }: { report: ReportMsg; onBack: () => void; onHome: () => void }) {
   const problems = [...report.failed.map((i) => ({ ...i, kind: "Failed" })), ...report.skipped.map((i) => ({ ...i, kind: "Skipped" }))];
+  const renamed = report.renamed;
   const title = report.cancelled ? "Extraction cancelled" : problems.length ? "Extracted with problems" : "Extraction complete";
 
   return (
@@ -22,6 +23,18 @@ export function Done({ report, onBack, onHome }: { report: ReportMsg; onBack: ()
         <button onClick={onBack}>Back to archive</button>
         <button onClick={onHome}>Open another</button>
       </div>
+      {renamed.length > 0 && (
+        <section className="issues" aria-label="Renamed files">
+          <h2>Renamed</h2>
+          <p className="muted">These names aren't allowed on this system, so the files were saved under a safe name.</p>
+          <ul>
+            {renamed.slice(0, MAX_LISTED).map((r, i) => (
+              <li key={i}>{r.name} <span className="muted">→ {r.reason}</span></li>
+            ))}
+          </ul>
+          {renamed.length > MAX_LISTED && <p className="muted">…and {(renamed.length - MAX_LISTED).toLocaleString()} more</p>}
+        </section>
+      )}
       {problems.length > 0 && (
         <section className="issues" aria-label="Problems">
           <h2>Problems</h2>

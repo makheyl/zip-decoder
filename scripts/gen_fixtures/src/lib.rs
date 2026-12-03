@@ -133,3 +133,69 @@ pub fn truncated(path: &Path) -> zip::result::ZipResult<()> {
     std::fs::write(path, &bytes[..bytes.len() / 2])?;
     Ok(())
 }
+
+/// Names stored as raw Shift_JIS bytes (no UTF-8 flag), as old Japanese Windows tools did.
+/// `表` and `ソ` end in byte 0x5C, which CP437 reads as a backslash.
+pub const SJIS_NAMES: &[&str] = &["日本語/ソフト.txt", "表.txt"];
+
+pub fn shift_jis(path: &Path) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    for name in SJIS_NAMES {
+        let (raw, _, _) = encoding_rs::SHIFT_JIS.encode(name);
+        z.start_file_with_options(opts().name(&raw))?;
+        z.write_all(name.as_bytes())?;
+    }
+    z.finish()?;
+    Ok(())
+}
+
+pub const BOMB_SIZE: u64 = 1100 << 20;
+
+/// A small readme plus `BOMB_SIZE` bytes of zeros that compress to about 1 MB.
+pub fn bomb(path: &Path) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    z.start_file("readme.txt", opts())?;
+    z.write_all(b"harmless\n")?;
+    let o = opts().compression_method(CompressionMethod::Deflated).compression_level(Some(1));
+    z.start_file("zeros.bin", o)?;
+    let chunk = vec![0u8; 1 << 20];
+    for _ in 0..(BOMB_SIZE >> 20) {
+        z.write_all(&chunk)?;
+    }
+    z.finish()?;
+    Ok(())
+}
+
+/// Long directory names: the file's path is over 300 characters.
+pub fn long_path_name() -> String {
+    let dir = "d".repeat(60);
+    format!("{dir}1/{dir}2/{dir}3/{dir}4/{dir}5/file.txt")
+}
+
+/// Names that are legal on macOS/Linux but not on Windows, plus a very long path.
+pub fn windows_names() -> Vec<String> {
+    let mut v: Vec<String> = ["CON.txt", "aux/inner.txt", "what?.txt", "trailing.", "ok.txt"].map(String::from).into();
+    v.push(long_path_name());
+    v
+}
+
+pub fn windows_unsafe(path: &Path) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    for name in windows_names() {
+        z.start_file(name, opts())?;
+        z.write_all(b"data\n")?;
+    }
+    z.finish()?;
+    Ok(())
+}
+
+/// The `small` archive with its end-of-central-directory record wiped: the index is gone but
+/// all file data is intact.
+pub fn damaged_index(path: &Path) -> zip::result::ZipResult<()> {
+    small(path)?;
+    let mut bytes = std::fs::read(path)?;
+    let pos = bytes.windows(4).rposition(|w| w == b"PK\x05\x06").expect("EOCD");
+    bytes[pos..pos + 4].copy_from_slice(b"XXXX");
+    std::fs::write(path, bytes)?;
+    Ok(())
+}
