@@ -67,6 +67,7 @@ export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChan
         <div><span className="muted">Folders</span> {tree.dirCount.toLocaleString()}</div>
         <div><span className="muted">Size</span> {formatBytes(info.totalSize)}</div>
         <div><span className="muted">Compressed</span> {formatBytes(info.compressedSize)} ({ratio}% saved)</div>
+        {info.parts > 1 && <div><span className="muted">Split into</span> {info.parts} parts</div>}
         <div><span className="muted">Encrypted</span> {info.encryptedCount > 0 ? `${info.encryptedCount.toLocaleString()} entries` : "No"}</div>
         <div className="dest">
           <span className="muted">Extract to</span> <span title={dest}>{dest}</span>

@@ -94,6 +94,8 @@ struct ArchiveInfo {
     comment: String,
     /// The archive's index was damaged; entries were found by scanning.
     recovered: bool,
+    /// Number of files a split archive is made of (1 if not split).
+    parts: usize,
     entries: Vec<EntryRow>,
 }
 
@@ -154,6 +156,7 @@ async fn open_archive(state: State<'_, AppState>, path: String, encoding: Option
             encrypted_count: s.encrypted_count,
             comment: s.comment.clone(),
             recovered: s.recovered,
+            parts: s.parts,
             entries: archive
                 .entries()
                 .iter()

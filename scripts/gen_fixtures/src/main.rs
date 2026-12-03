@@ -17,6 +17,8 @@ fn main() -> zip::result::ZipResult<()> {
     gen_fixtures::shift_jis(&dir.join("shift_jis.zip"))?;
     gen_fixtures::windows_unsafe(&dir.join("windows_unsafe.zip"))?;
     gen_fixtures::bomb(&dir.join("bomb_1g.zip"))?;
+    gen_fixtures::split_concat(dir, "split_concat", 400)?;
+    gen_fixtures::split_spanned(dir, "split_spanned", 400)?;
     if std::env::args().any(|a| a == "--large") {
         gen_fixtures::zip64_large(&dir.join("zip64_4_5g.zip"), 4_608 << 20)?;
     }

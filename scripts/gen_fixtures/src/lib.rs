@@ -199,3 +199,62 @@ pub fn damaged_index(path: &Path) -> zip::result::ZipResult<()> {
     std::fs::write(path, bytes)?;
     Ok(())
 }
+
+fn small_bytes(dir: &Path) -> zip::result::ZipResult<Vec<u8>> {
+    let tmp = dir.join(".small.tmp");
+    small(&tmp)?;
+    let bytes = std::fs::read(&tmp)?;
+    std::fs::remove_file(&tmp)?;
+    Ok(bytes)
+}
+
+/// `small` cut into raw pieces `name.zip.001`, `.002`, ... (as 7-Zip's "split to volumes" does).
+/// Returns the paths of the parts.
+pub fn split_concat(dir: &Path, name: &str, part_size: usize) -> zip::result::ZipResult<Vec<std::path::PathBuf>> {
+    let bytes = small_bytes(dir)?;
+    let mut parts = Vec::new();
+    for (i, chunk) in bytes.chunks(part_size).enumerate() {
+        let p = dir.join(format!("{name}.zip.{:03}", i + 1));
+        std::fs::write(&p, chunk)?;
+        parts.push(p);
+    }
+    Ok(parts)
+}
+
+/// `small` laid out like a spanned archive: `name.z01`, `name.z02`, ..., `name.zip`, starting with
+/// the spanning signature, index offsets rewritten per part. The index is approximate (Info-ZIP
+/// rejects it); it only has to look spanned, since the engine reads spanned archives by scanning.
+/// Returns the paths of the parts.
+pub fn split_spanned(dir: &Path, name: &str, part_size: usize) -> zip::result::ZipResult<Vec<std::path::PathBuf>> {
+    let mut data = b"PK\x07\x08".to_vec();
+    data.extend(small_bytes(dir)?);
+    let u16_at = |d: &[u8], i: usize| u16::from_le_bytes([d[i], d[i + 1]]) as usize;
+    let u32_at = |d: &[u8], i: usize| u32::from_le_bytes(d[i..i + 4].try_into().unwrap()) as u64;
+    let eocd = data.windows(4).rposition(|w| w == b"PK\x05\x06").expect("EOCD");
+    let cd = u32_at(&data, eocd + 16) as usize + 4;
+    let entries = u16_at(&data, eocd + 10);
+    let split_at = |abs: u64| ((abs / part_size as u64) as u16, (abs % part_size as u64) as u32);
+    let mut at = cd;
+    for _ in 0..entries {
+        assert_eq!(&data[at..at + 4], b"PK\x01\x02");
+        let (d, r) = split_at(u32_at(&data, at + 42) + 4);
+        data[at + 34..at + 36].copy_from_slice(&d.to_le_bytes());
+        data[at + 42..at + 46].copy_from_slice(&r.to_le_bytes());
+        at += 46 + u16_at(&data, at + 28) + u16_at(&data, at + 30) + u16_at(&data, at + 32);
+    }
+    let last_disk = ((data.len() - 1) / part_size) as u16;
+    let (cd_disk, cd_rel) = split_at(cd as u64);
+    data[eocd + 4..eocd + 6].copy_from_slice(&last_disk.to_le_bytes());
+    data[eocd + 6..eocd + 8].copy_from_slice(&cd_disk.to_le_bytes());
+    data[eocd + 16..eocd + 20].copy_from_slice(&cd_rel.to_le_bytes());
+
+    let chunks: Vec<_> = data.chunks(part_size).collect();
+    let mut parts = Vec::new();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let ext = if i + 1 == chunks.len() { "zip".to_string() } else { format!("z{:02}", i + 1) };
+        let p = dir.join(format!("{name}.{ext}"));
+        std::fs::write(&p, chunk)?;
+        parts.push(p);
+    }
+    Ok(parts)
+}

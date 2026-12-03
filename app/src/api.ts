@@ -15,6 +15,8 @@ export interface ArchiveInfo {
   comment: string;
   /** The archive's index was damaged; entries were found by scanning the file. */
   recovered: boolean;
+  /** Number of files a split archive is made of (1 if not split). */
+  parts: number;
   entries: EntryRow[];
 }
 
@@ -119,6 +121,6 @@ export function formatBytes(n: number): string {
 /** Show the system's open-file dialog for an archive; null if cancelled. */
 export async function pickArchive(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const path = await open({ multiple: false, directory: false, filters: [{ name: "ZIP archives", extensions: ["zip", "jar", "apk"] }, { name: "All files", extensions: ["*"] }] });
+  const path = await open({ multiple: false, directory: false, filters: [{ name: "ZIP archives", extensions: ["zip", "jar", "apk", "z01", "001"] }, { name: "All files", extensions: ["*"] }] });
   return typeof path === "string" ? path : null;
 }

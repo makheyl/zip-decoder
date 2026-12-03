@@ -1,6 +1,6 @@
 use crate::EngineError;
+use crate::parts::{MultiFile, SplitKind, find_parts};
 use chrono::NaiveDateTime;
-use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use zip::ZipArchive;
@@ -33,6 +33,8 @@ pub struct Summary {
     pub comment: String,
     /// The central directory was missing or damaged; entries were found by scanning the file.
     pub recovered: bool,
+    /// Number of files the archive is split into (1 for a normal archive).
+    pub parts: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -45,13 +47,14 @@ pub struct OpenOptions {
 /// Where entry data is read from.
 pub(crate) enum Source {
     /// Normal archive: random access through the central directory.
-    Index(ZipArchive<BufReader<File>>),
+    Index(ZipArchive<BufReader<MultiFile>>),
     /// Damaged archive: entries found by scanning for local headers; one offset per entry.
-    Scan { file: BufReader<File>, offsets: Vec<u64> },
+    Scan { file: BufReader<MultiFile>, offsets: Vec<u64> },
 }
 
 pub struct Archive {
     pub(crate) path: PathBuf,
+    dest_base: PathBuf,
     pub(crate) source: Source,
     pub(crate) entries: Vec<EntryMeta>,
     summary: Summary,
@@ -80,10 +83,17 @@ impl Archive {
             ),
             None => None,
         };
-        let file = File::open(&path)?;
-        let archive_size = file.metadata()?.len();
+        let (kind, parts) = find_parts(&path)?;
+        let reader = MultiFile::open(&parts)?;
+        let archive_size = reader.len();
 
-        let (source, entries, comment) = match ZipArchive::new(BufReader::with_capacity(64 * 1024, file)) {
+        // A spanned archive's index stores per-part offsets, which the zip crate can't follow;
+        // its local headers are contiguous across parts, so scan those instead.
+        let indexed = match kind {
+            SplitKind::Spanned => Err(EngineError::Unsupported("spanned archive".into())),
+            _ => ZipArchive::new(BufReader::with_capacity(64 * 1024, reader)).map_err(EngineError::from),
+        };
+        let (source, entries, comment) = match indexed {
             Ok(zip) => {
                 let mut entries = Vec::with_capacity(zip.len());
                 for index in 0..zip.len() {
@@ -94,14 +104,15 @@ impl Archive {
                 let comment = String::from_utf8_lossy(zip.comment()).into_owned();
                 (Source::Index(zip), entries, comment)
             }
-            Err(e) => {
-                let err = EngineError::from(e);
-                tracing::warn!(path = %path.display(), %err, "central directory unreadable; scanning for entries");
-                let (offsets, entries) = scan(&path, encoding)?;
+            Err(err) => {
+                if kind != SplitKind::Spanned {
+                    tracing::warn!(path = %path.display(), %err, "central directory unreadable; scanning for entries");
+                }
+                let (offsets, entries) = scan(&parts, encoding)?;
                 if entries.is_empty() {
                     return Err(err);
                 }
-                let file = BufReader::with_capacity(64 * 1024, File::open(&path)?);
+                let file = BufReader::with_capacity(64 * 1024, MultiFile::open(&parts)?);
                 (Source::Scan { file, offsets }, entries, String::new())
             }
         };
@@ -110,7 +121,8 @@ impl Archive {
             archive_size,
             entry_count: entries.len(),
             comment,
-            recovered: matches!(source, Source::Scan { .. }),
+            recovered: kind != SplitKind::Spanned && matches!(source, Source::Scan { .. }),
+            parts: parts.len(),
             ..Summary::default()
         };
         for e in &entries {
@@ -124,7 +136,12 @@ impl Archive {
             summary.encrypted_count += e.encrypted as usize;
         }
         tracing::info!(path = %path.display(), entries = entries.len(), recovered = summary.recovered, "opened archive");
-        Ok(Self { path, source, entries, summary })
+        // `photos.zip.001` and `photos.z01` both extract to `photos`.
+        let dest_base = match kind {
+            SplitKind::Concat => path.with_extension("").with_extension(""),
+            _ => path.with_extension(""),
+        };
+        Ok(Self { path, dest_base, source, entries, summary })
     }
 
     pub fn path(&self) -> &Path {
@@ -133,7 +150,7 @@ impl Archive {
 
     /// A folder next to the archive, named after it: `dir/photos.zip` -> `dir/photos`.
     pub fn default_dest(&self) -> PathBuf {
-        self.path.with_extension("")
+        self.dest_base.clone()
     }
 
     pub fn summary(&self) -> &Summary {
@@ -208,9 +225,9 @@ const LOCAL_HEADER: &[u8; 4] = b"PK\x03\x04";
 
 /// Find entries in a damaged archive by looking for local file headers. Signatures that fall
 /// inside an entry that was already read are ignored.
-fn scan(path: &Path, encoding: Option<&'static encoding_rs::Encoding>) -> Result<(Vec<u64>, Vec<EntryMeta>), EngineError> {
-    let candidates = find_signatures(&mut BufReader::new(File::open(path)?), LOCAL_HEADER)?;
-    let mut file = BufReader::new(File::open(path)?);
+fn scan(parts: &[PathBuf], encoding: Option<&'static encoding_rs::Encoding>) -> Result<(Vec<u64>, Vec<EntryMeta>), EngineError> {
+    let candidates = find_signatures(&mut BufReader::new(MultiFile::open(parts)?), LOCAL_HEADER)?;
+    let mut file = BufReader::new(MultiFile::open(parts)?);
     let (mut offsets, mut entries) = (Vec::new(), Vec::new());
     let mut next_free = 0u64;
     for offset in candidates {
