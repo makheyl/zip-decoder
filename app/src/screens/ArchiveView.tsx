@@ -14,13 +14,15 @@ interface Props {
   onSelectedChange: (selected: Set<number>) => void;
   onExtract: () => void;
   onTest: () => void;
+  /** Present when the archive has encrypted entries: opens password recovery. */
+  onRecover?: () => void;
   onClose: () => void;
   error?: string;
   encoding: string | null;
   onEncodingChange: (encoding: string | null) => void;
 }
 
-export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChange, onExtract, onTest, onClose, error, encoding, onEncodingChange }: Props) {
+export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChange, onExtract, onTest, onRecover, onClose, error, encoding, onEncodingChange }: Props) {
   const tree = useMemo(() => buildTree(info.entries), [info.entries]);
   const ratio = info.totalSize > 0 ? Math.max(0, Math.round((1 - info.compressedSize / info.totalSize) * 100)) : 0;
 
@@ -57,6 +59,7 @@ export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChan
         />
         <ThemeToggle />
         <button onClick={onTest} title="Check every file for errors without extracting">Test</button>
+        {onRecover && <button onClick={onRecover} title="Recover a lost password for this archive">Recover password</button>}
         {selected.size > 0 && <button onClick={() => onSelectedChange(new Set())}>Clear selection</button>}
         <button className="primary" onClick={onExtract} title="Ctrl+E">
           {selected.size > 0 ? `Extract selected (${selected.size.toLocaleString()})` : "Extract all"}

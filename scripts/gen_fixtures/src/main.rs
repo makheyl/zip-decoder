@@ -23,6 +23,8 @@ fn main() -> zip::result::ZipResult<()> {
     gen_fixtures::sevenz(&dir.join("encrypted.7z"), gen_fixtures::SevenZ::Encrypted)?;
     gen_fixtures::tar(&dir.join("photos.tar.gz"), gen_fixtures::Pack::Gzip)?;
     gen_fixtures::single(&dir.join("notes.txt.xz"), gen_fixtures::Pack::Xz)?;
+    gen_fixtures::short_zipcrypto(&dir.join("short_zipcrypto.zip"))?;
+    gen_fixtures::short_aes(&dir.join("short_aes.zip"))?;
     if std::env::args().any(|a| a == "--large") {
         gen_fixtures::zip64_large(&dir.join("zip64_4_5g.zip"), 4_608 << 20)?;
     }

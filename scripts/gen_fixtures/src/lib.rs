@@ -86,9 +86,14 @@ pub fn aes(path: &Path) -> zip::result::ZipResult<()> {
 }
 
 pub fn zipcrypto(path: &Path) -> zip::result::ZipResult<()> {
+    zipcrypto_with(path, PASSWORD)
+}
+
+/// A ZipCrypto archive with a chosen password.
+pub fn zipcrypto_with(path: &Path, password: &str) -> zip::result::ZipResult<()> {
     use zip::unstable::write::FileOptionsExt;
     let mut z = writer(path)?;
-    let o = FileOptionsExt::with_deprecated_encryption(opts(), PASSWORD.as_bytes())?;
+    let o = FileOptionsExt::with_deprecated_encryption(opts(), password.as_bytes())?;
     z.start_file("secret.txt", o)?;
     z.write_all(SECRET_TEXT)?;
     z.finish()?;
@@ -359,4 +364,21 @@ pub fn single(path: &Path, pack: Pack) -> std::io::Result<()> {
     let mut w = packed(path, pack)?;
     w.write_all(SINGLE_TEXT)?;
     w.flush()
+}
+
+/// A short, guessable password, for testing recovery by brute force.
+pub const SHORT_PASSWORD: &str = "42";
+
+/// A ZipCrypto archive whose password is [`SHORT_PASSWORD`] (two digits).
+pub fn short_zipcrypto(path: &Path) -> zip::result::ZipResult<()> {
+    zipcrypto_with(path, SHORT_PASSWORD)
+}
+
+/// An AES-256 archive whose password is [`SHORT_PASSWORD`].
+pub fn short_aes(path: &Path) -> zip::result::ZipResult<()> {
+    let mut z = writer(path)?;
+    z.start_file("secret.txt", opts().with_aes_encryption(AesMode::Aes256, SHORT_PASSWORD))?;
+    z.write_all(SECRET_TEXT)?;
+    z.finish()?;
+    Ok(())
 }

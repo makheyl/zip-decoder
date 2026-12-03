@@ -2,7 +2,7 @@
 
 A desktop tool for opening and extracting compressed archives (ZIP, 7z, RAR, TAR and more) from one place.
 
-> **Status:** early development. The engine, a dev CLI and a desktop app (open, browse, select, extract with progress and cancel, password and file-conflict prompts, zip bomb warning, damaged-archive recovery, split archives (.z01… and .001…), filename encodings, Windows-safe names, preview, filter, integrity test, recent archives, light/dark theme) work.
+> **Status:** early development. The engine, a dev CLI and a desktop app (open, browse, select, extract with progress and cancel, password and file-conflict prompts, zip bomb warning, damaged-archive recovery, split archives (.z01… and .001…), filename encodings, Windows-safe names, preview, filter, integrity test, recent archives, light/dark theme, password recovery) work.
 
 ## Download (Windows)
 
@@ -74,6 +74,19 @@ using it to create a RAR-compatible compressor.
 - Preview text and images without extracting; filter by name; test integrity
 - Recover what's readable from damaged or truncated archives
 - Safe extraction: block path traversal (`../`) and zip bombs
+- Recover a lost password for an archive **you own**
+
+## Password recovery
+
+For archives you own but have forgotten the password to. **Recover password** (on an encrypted
+archive, or from the "Forgot it?" link on the password prompt) tries a built-in list of common
+passwords, an optional wordlist file, and brute-force combinations up to a length you choose. It
+stops at the first match and shows an estimate before it starts.
+
+This recovers weak, short or common passwords only. AES ZIP, 7z and RAR run the password through
+a deliberately slow step (a few thousand guesses a second), so long or unusual passwords stay out
+of reach — the tool is honest about this rather than pretending otherwise. From the terminal:
+`zipdec recover <archive> [--wordlist FILE] [--charset CHARS] [--max N]`.
 
 ## License
 

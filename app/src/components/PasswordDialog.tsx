@@ -1,8 +1,21 @@
 import { useState } from "react";
 import { Modal } from "./Modal";
 
-/** `onSubmit(null)` means skip: this and other encrypted files are left out. */
-export function PasswordDialog({ name, wrong, onSubmit, skipLabel = "Skip encrypted files" }: { name: string; wrong: boolean; onSubmit: (password: string | null) => void; skipLabel?: string }) {
+/** `onSubmit(null)` means skip: this and other encrypted files are left out.
+ *  `onRecover`, when given, shows a "Forgot it?" link to the password-recovery dialog. */
+export function PasswordDialog({
+  name,
+  wrong,
+  onSubmit,
+  onRecover,
+  skipLabel = "Skip encrypted files",
+}: {
+  name: string;
+  wrong: boolean;
+  onSubmit: (password: string | null) => void;
+  onRecover?: () => void;
+  skipLabel?: string;
+}) {
   const [password, setPassword] = useState("");
   return (
     <Modal title="Password required" onEscape={() => onSubmit(null)}>
@@ -21,6 +34,7 @@ export function PasswordDialog({ name, wrong, onSubmit, skipLabel = "Skip encryp
         <div className="actions">
           <button type="submit" className="primary" disabled={!password}>Unlock</button>
           <button type="button" onClick={() => onSubmit(null)}>{skipLabel}</button>
+          {onRecover && <button type="button" className="link" onClick={onRecover}>Forgot it?</button>}
         </div>
       </form>
     </Modal>

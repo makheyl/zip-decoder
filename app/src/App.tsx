@@ -10,6 +10,7 @@ import { Done } from "./screens/Done";
 import { PasswordDialog } from "./components/PasswordDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { BombDialog } from "./components/BombDialog";
+import { RecoverDialog } from "./components/RecoverDialog";
 import "./App.css";
 
 applyTheme(loadTheme());
@@ -37,6 +38,8 @@ export default function App() {
   screenRef.current = screen;
   // Password given to open the current archive (7z/RAR with an encrypted file list).
   const openPassword = useRef<{ path: string; password: string } | null>(null);
+  // The archive whose password is being recovered, if the recovery dialog is open.
+  const [recovering, setRecovering] = useState<{ path: string; enc: string | null } | null>(null);
 
   /** Open an archive. Re-opening the same one with another `enc` keeps the destination and selection. */
   const openPath = async (path: string, enc: string | null = null, password?: string) => {
@@ -141,74 +144,97 @@ export default function App() {
     };
   }, []);
 
-  switch (screen.kind) {
-    case "home":
-      return (
-        <>
-          <Home onPick={pickAndOpen} onOpen={(p) => openPath(p)} busy={opening} error={screen.error} recents={recents} onRecentsChange={setRecents} />
-          {screen.askPassword && (
-            <PasswordDialog
-              key={String(screen.askPassword.wrong)}
-              name={screen.askPassword.path.split(/[\\/]/).pop() ?? ""}
-              wrong={screen.askPassword.wrong}
-              skipLabel="Cancel"
-              onSubmit={(pw) => {
-                const ask = screen.askPassword!;
-                if (pw === null) setScreen({ kind: "home" });
-                else openPath(ask.path, ask.enc, pw);
-              }}
+  const screenEl = (() => {
+    switch (screen.kind) {
+      case "home":
+        return (
+          <>
+            <Home onPick={pickAndOpen} onOpen={(p) => openPath(p)} busy={opening} error={screen.error} recents={recents} onRecentsChange={setRecents} />
+            {screen.askPassword && (
+              <PasswordDialog
+                key={String(screen.askPassword.wrong)}
+                name={screen.askPassword.path.split(/[\\/]/).pop() ?? ""}
+                wrong={screen.askPassword.wrong}
+                skipLabel="Cancel"
+                onRecover={() => setRecovering({ path: screen.askPassword!.path, enc: screen.askPassword!.enc })}
+                onSubmit={(pw) => {
+                  const ask = screen.askPassword!;
+                  if (pw === null) setScreen({ kind: "home" });
+                  else openPath(ask.path, ask.enc, pw);
+                }}
+              />
+            )}
+          </>
+        );
+      case "archive":
+        return (
+          <>
+            <ArchiveView
+              info={screen.info}
+              error={screen.error}
+              dest={dest}
+              onDestChange={setDest}
+              selected={selected}
+              onSelectedChange={setSelected}
+              onExtract={() => runJob("extract", screen.info)}
+              onTest={() => runJob("test", screen.info)}
+              onRecover={screen.info.encryptedCount > 0 ? () => setRecovering({ path: screen.info.path, enc: encoding }) : undefined}
+              onClose={() => setScreen({ kind: "home" })}
+              encoding={encoding}
+              onEncodingChange={(enc) => openPath(screen.info.path, enc)}
             />
-          )}
-        </>
-      );
-    case "archive":
-      return (
-        <>
-          <ArchiveView
-            info={screen.info}
-            error={screen.error}
-            dest={dest}
-            onDestChange={setDest}
-            selected={selected}
-            onSelectedChange={setSelected}
-            onExtract={() => runJob("extract", screen.info)}
-            onTest={() => runJob("test", screen.info)}
-            onClose={() => setScreen({ kind: "home" })}
-            encoding={encoding}
-            onEncodingChange={(enc) => openPath(screen.info.path, enc)}
+            {screen.bombWarning && (
+              <BombDialog
+                warning={screen.bombWarning}
+                onProceed={() => runJob("extract", screen.info, true)}
+                onCancel={() => setScreen({ kind: "archive", info: screen.info })}
+              />
+            )}
+          </>
+        );
+      case "progress": {
+        const q = screen.question;
+        const title = `${screen.mode === "test" ? "Testing" : "Extracting"} ${screen.info.name}`;
+        return (
+          <>
+            <ProgressView title={title} progress={screen.progress} cancelling={screen.cancelling} onCancel={cancel} />
+            {q?.kind === "password" && (
+              <PasswordDialog key={`${q.name}:${q.wrong}`} name={q.name} wrong={q.wrong} onSubmit={(password) => reply({ kind: "password", password })} />
+            )}
+            {q?.kind === "conflict" && (
+              <ConflictDialog key={q.name} name={q.name} onAnswer={(action, applyToAll) => reply({ kind: "conflict", action, applyToAll })} onCancel={cancel} />
+            )}
+          </>
+        );
+      }
+      case "done":
+        return (
+          <Done
+            mode={screen.mode}
+            report={screen.report}
+            onBack={() => setScreen({ kind: "archive", info: screen.info })}
+            onHome={() => setScreen({ kind: "home" })}
           />
-          {screen.bombWarning && (
-            <BombDialog
-              warning={screen.bombWarning}
-              onProceed={() => runJob("extract", screen.info, true)}
-              onCancel={() => setScreen({ kind: "archive", info: screen.info })}
-            />
-          )}
-        </>
-      );
-    case "progress": {
-      const q = screen.question;
-      const title = `${screen.mode === "test" ? "Testing" : "Extracting"} ${screen.info.name}`;
-      return (
-        <>
-          <ProgressView title={title} progress={screen.progress} cancelling={screen.cancelling} onCancel={cancel} />
-          {q?.kind === "password" && (
-            <PasswordDialog key={`${q.name}:${q.wrong}`} name={q.name} wrong={q.wrong} onSubmit={(password) => reply({ kind: "password", password })} />
-          )}
-          {q?.kind === "conflict" && (
-            <ConflictDialog key={q.name} name={q.name} onAnswer={(action, applyToAll) => reply({ kind: "conflict", action, applyToAll })} onCancel={cancel} />
-          )}
-        </>
-      );
+        );
     }
-    case "done":
-      return (
-        <Done
-          mode={screen.mode}
-          report={screen.report}
-          onBack={() => setScreen({ kind: "archive", info: screen.info })}
-          onHome={() => setScreen({ kind: "home" })}
+  })();
+
+  return (
+    <>
+      {screenEl}
+      {recovering && (
+        <RecoverDialog
+          path={recovering.path}
+          encoding={recovering.enc}
+          onClose={() => setRecovering(null)}
+          onUse={(password) => {
+            const path = recovering.path;
+            const enc = recovering.enc;
+            setRecovering(null);
+            openPath(path, enc, password);
+          }}
         />
-      );
-  }
+      )}
+    </>
+  );
 }

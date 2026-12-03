@@ -5,7 +5,10 @@ use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::{Channel, Response};
 use tauri::Manager;
-use zipdec_engine::{Archive, CancelToken, ConflictChoice, ConflictPolicy, ExtractRequest, Issue, OpenOptions, Progress, Prompter, Report};
+use zipdec_engine::{
+    Archive, BruteSpec, CancelToken, ConflictChoice, ConflictPolicy, ExtractRequest, Issue, OpenOptions, Progress, Prompter,
+    RecoverOutcome, RecoverProgress, RecoverRequest, Report,
+};
 
 #[derive(Default)]
 struct AppState {
@@ -250,6 +253,69 @@ async fn preview(state: State<'_, AppState>, index: usize, max_bytes: usize, pas
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct RecoverProgressMsg {
+    tried: u64,
+    total: Option<u64>,
+    current: String,
+    elapsed_ms: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverResult {
+    /// The password, if one was found.
+    found: Option<String>,
+    cancelled: bool,
+}
+
+/// Number of candidates a given search would try, for the "before you start" estimate.
+/// `None` means too many to count (a custom wordlist, or a keyspace past u64).
+#[tauri::command]
+fn recover_estimate(charset: String, min_len: usize, max_len: usize, has_wordlist: bool) -> Option<u64> {
+    let brute = (!charset.is_empty() && max_len >= min_len).then(|| BruteSpec { charset, min_len, max_len });
+    let wordlist = has_wordlist.then(|| std::path::PathBuf::from("x"));
+    zipdec_engine::candidate_total(&RecoverRequest { wordlist, brute })
+}
+
+/// Try to recover the password of the archive at `path`. Reports progress through `on_progress`;
+/// the existing `cancel` command stops it.
+#[tauri::command]
+async fn recover_password(
+    state: State<'_, AppState>,
+    path: String,
+    encoding: Option<String>,
+    wordlist: Option<String>,
+    charset: String,
+    min_len: usize,
+    max_len: usize,
+    on_progress: Channel<RecoverProgressMsg>,
+) -> Result<RecoverResult, String> {
+    let cancel = CancelToken::default();
+    *state.cancel.lock().unwrap() = cancel.clone();
+    spawn_blocking(move || {
+        let brute = (!charset.is_empty() && max_len >= min_len).then(|| BruteSpec { charset, min_len, max_len });
+        let req = RecoverRequest { wordlist: wordlist.map(Into::into), brute };
+        let opts = OpenOptions { encoding, password: None };
+        let progress = |p: &RecoverProgress| {
+            let _ = on_progress.send(RecoverProgressMsg {
+                tried: p.tried,
+                total: p.total,
+                current: p.current.clone(),
+                elapsed_ms: p.elapsed.as_millis() as u64,
+            });
+        };
+        match zipdec_engine::recover(&path, &opts, &req, &progress, &cancel).map_err(|e| e.to_string())? {
+            RecoverOutcome::Found(pw) => Ok(RecoverResult { found: Some(pw), cancelled: false }),
+            RecoverOutcome::Exhausted => Ok(RecoverResult { found: None, cancelled: false }),
+            RecoverOutcome::Cancelled => Ok(RecoverResult { found: None, cancelled: true }),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Folder holding the app's log files.
 #[tauri::command]
 fn log_dir(app: tauri::AppHandle) -> Result<String, String> {
@@ -289,7 +355,7 @@ pub fn run() {
             init_logging(&app.path().app_log_dir()?);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_archive, extract, test_archive, preview, answer, cancel, initial_path, log_dir])
+        .invoke_handler(tauri::generate_handler![open_archive, extract, test_archive, preview, recover_password, recover_estimate, answer, cancel, initial_path, log_dir])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

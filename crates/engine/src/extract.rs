@@ -243,6 +243,30 @@ impl Archive {
         }
     }
 
+    /// Index of the cheapest entry to test a password against: the smallest encrypted file.
+    pub fn password_target(&self) -> Option<usize> {
+        self.entries
+            .iter()
+            .filter(|e| e.encrypted && !e.is_dir && e.skip_reason.is_none())
+            .min_by_key(|e| e.size)
+            .map(|e| e.index)
+    }
+
+    /// Whether `password` decrypts entry `index` (by fully decoding it; the CRC is checked at EOF).
+    pub fn password_works(&mut self, index: usize, password: &[u8]) -> bool {
+        let Some(meta) = self.entries.get(index).cloned() else { return false };
+        if meta.is_dir {
+            return false;
+        }
+        if let Source::Seq(seq) = &self.source {
+            return seq.password_works(index, password);
+        }
+        match self.open_entry(&meta, Some(password)) {
+            Ok(mut reader) => io::copy(&mut reader, &mut io::sink()).is_ok(),
+            Err(_) => false,
+        }
+    }
+
     /// A decompressing reader for one entry. The zip reader verifies the CRC when it reaches EOF.
     fn open_entry<'s>(&'s mut self, meta: &EntryMeta, password: Option<&'s [u8]>) -> Result<Box<dyn Read + 's>, EngineError> {
         let opts = ZipReadOptions::new().password(password);

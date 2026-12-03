@@ -102,6 +102,48 @@ export function testArchive(onEvent: (e: JobEvent) => void) {
 /** The first `maxBytes` of an entry. */
 export const preview = (index: number, maxBytes: number) => invoke<ArrayBuffer>("preview", { index, maxBytes, password: null });
 
+export interface RecoverProgressMsg {
+  tried: number;
+  /** Total candidates when known; null for a custom wordlist or a huge keyspace. */
+  total: number | null;
+  current: string;
+  elapsedMs: number;
+}
+
+export interface RecoverResult {
+  /** The password, if one was found. */
+  found: string | null;
+  cancelled: boolean;
+}
+
+/** Character sets offered for brute force. */
+export const CHARSETS = {
+  digits: "0123456789",
+  lower: "abcdefghijklmnopqrstuvwxyz",
+  upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  symbols: "!@#$%^&*()-_=+[]{};:,.?",
+} as const;
+
+/** Try to recover the password of the archive at `path`. Progress arrives via `onProgress`;
+ *  stop it with `cancel()`. */
+export function recoverPassword(
+  path: string,
+  encoding: string | null,
+  wordlist: string | null,
+  charset: string,
+  minLen: number,
+  maxLen: number,
+  onProgress: (p: RecoverProgressMsg) => void,
+) {
+  const channel = new Channel<RecoverProgressMsg>();
+  channel.onmessage = onProgress;
+  return invoke<RecoverResult>("recover_password", { path, encoding, wordlist, charset, minLen, maxLen, onProgress: channel });
+}
+
+/** How many candidates a search would try, or null if too many to count ahead of time. */
+export const recoverEstimate = (charset: string, minLen: number, maxLen: number, hasWordlist: boolean) =>
+  invoke<number | null>("recover_estimate", { charset, minLen, maxLen, hasWordlist });
+
 export const logDir = () => invoke<string>("log_dir");
 
 export const answer = (answer: Answer) => invoke<void>("answer", { answer });

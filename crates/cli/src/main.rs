@@ -1,9 +1,11 @@
-//! zipdec list|test|extract <archive> [dest] [--password PW] [--encoding LABEL] [--force]
+//! zipdec list|test|extract|recover <archive> [options]
 
 use std::process::ExitCode;
-use zipdec_engine::{Archive, CancelToken, ExtractRequest, OpenOptions, Progress, Report};
+use zipdec_engine::{
+    Archive, BruteSpec, CancelToken, ExtractRequest, OpenOptions, Progress, RecoverOutcome, RecoverProgress, RecoverRequest, Report,
+};
 
-const USAGE: &str = "usage: zipdec list|test|extract <archive> [dest] [--password PW] [--encoding LABEL] [--force]\n  --encoding  for non-UTF-8 names, e.g. shift_jis, gbk, big5\n  --force     extract even if the archive looks like a zip bomb";
+const USAGE: &str = "usage: zipdec list|test|extract|recover <archive> [options]\n  extract [dest]           extract into dest (default: a folder next to the archive)\n  recover                  recover a lost password (archives you own)\n  --password PW            password for an encrypted archive\n  --encoding LABEL         for non-UTF-8 names, e.g. shift_jis, gbk, big5\n  --force                  extract even if the archive looks like a zip bomb\n  recover options: --wordlist FILE  --charset CHARS  --min N  --max N (default 1..=4 digits+letters)";
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -16,11 +18,19 @@ fn main() -> ExitCode {
     let password_text = take("--password");
     let password = password_text.clone().map(String::into_bytes);
     let encoding = take("--encoding");
+    let wordlist = take("--wordlist");
+    let charset = take("--charset");
+    let min_len = take("--min").and_then(|s| s.parse().ok());
+    let max_len = take("--max").and_then(|s| s.parse().ok());
     let force = args.iter().position(|a| a == "--force").map(|i| args.remove(i)).is_some();
     let (Some(cmd), Some(path)) = (args.first(), args.get(1)) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
+
+    if cmd == "recover" {
+        return recover(path, encoding, wordlist, charset, min_len, max_len);
+    }
     let mut archive = match Archive::open_with(path, &OpenOptions { encoding, password: password_text }) {
         Ok(a) => a,
         Err(e) => {
@@ -57,6 +67,46 @@ fn main() -> ExitCode {
     };
     print_report(&report);
     if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn recover(
+    path: &str,
+    encoding: Option<String>,
+    wordlist: Option<String>,
+    charset: Option<String>,
+    min_len: Option<usize>,
+    max_len: Option<usize>,
+) -> ExitCode {
+    let brute = Some(BruteSpec {
+        charset: charset.unwrap_or_else(|| "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".into()),
+        min_len: min_len.unwrap_or(1),
+        max_len: max_len.unwrap_or(4),
+    });
+    let req = RecoverRequest { wordlist: wordlist.map(Into::into), brute };
+    let progress = |p: &RecoverProgress| {
+        let rate = p.tried as f64 / p.elapsed.as_secs_f64().max(1e-3);
+        match p.total {
+            Some(t) => eprint!("\r{}/{} tried, {:.0}/s      ", p.tried, t, rate),
+            None => eprint!("\r{} tried, {:.0}/s      ", p.tried, rate),
+        }
+    };
+    match zipdec_engine::recover(path, &OpenOptions { encoding, password: None }, &req, &progress, &CancelToken::default()) {
+        Ok(RecoverOutcome::Found(pw)) => {
+            eprintln!();
+            println!("Password found: {pw}");
+            ExitCode::SUCCESS
+        }
+        Ok(RecoverOutcome::Exhausted) => {
+            eprintln!();
+            println!("Not found. Try a larger wordlist or a wider --charset / --max.");
+            ExitCode::FAILURE
+        }
+        Ok(RecoverOutcome::Cancelled) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("\n{e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn print_report(r: &Report) {
