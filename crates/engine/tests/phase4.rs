@@ -90,7 +90,7 @@ fn shift_jis_names_need_the_encoding_override() {
     let default = Archive::open(&path).unwrap();
     assert_ne!(names(&default), gen_fixtures::SJIS_NAMES, "CP437 fallback garbles them");
 
-    let opts = OpenOptions { encoding: Some("shift_jis".into()) };
+    let opts = OpenOptions { encoding: Some("shift_jis".into()), ..Default::default() };
     let mut a = Archive::open_with(&path, &opts).unwrap();
     assert_eq!(names(&a), gen_fixtures::SJIS_NAMES);
 
@@ -105,7 +105,7 @@ fn shift_jis_names_need_the_encoding_override() {
 #[test]
 fn unknown_encoding_is_a_clear_error() {
     let (_tmp, path) = fixture(gen_fixtures::small);
-    let err = Archive::open_with(&path, &OpenOptions { encoding: Some("klingon".into()) }).err().unwrap();
+    let err = Archive::open_with(&path, &OpenOptions { encoding: Some("klingon".into()), ..Default::default() }).err().unwrap();
     assert!(err.to_string().contains("klingon"), "{err}");
 }
 

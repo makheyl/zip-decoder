@@ -258,3 +258,105 @@ pub fn split_spanned(dir: &Path, name: &str, part_size: usize) -> zip::result::Z
     }
     Ok(parts)
 }
+
+// --- Other formats -------------------------------------------------------------------------
+
+/// Files used by the 7z and tar fixtures: (name, contents). Folders are implied by the names.
+pub fn multi_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("docs/readme.txt", b"Hello from a non-ZIP archive.\n".repeat(50)),
+        ("docs/nested/data.bin", (0..5000u32).map(|i| (i * 31 % 251) as u8).collect()),
+        ("top.txt", b"top level\n".to_vec()),
+    ]
+}
+
+/// 7z fixture variants.
+#[derive(Clone, Copy)]
+pub enum SevenZ {
+    Plain,
+    /// All files in one compression block.
+    Solid,
+    /// AES-256 encrypted content, file list visible.
+    Encrypted,
+    /// AES-256 encrypted content and file list.
+    EncryptedHeader,
+}
+
+pub fn sevenz(path: &Path, variant: SevenZ) -> std::io::Result<()> {
+    use sevenz_rust2::encoder_options::AesEncoderOptions;
+    use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod, Password};
+    let err = |e: sevenz_rust2::Error| std::io::Error::other(e.to_string());
+    let mut w = ArchiveWriter::create(path).map_err(err)?;
+    if matches!(variant, SevenZ::Encrypted | SevenZ::EncryptedHeader) {
+        w.set_content_methods(vec![AesEncoderOptions::new(Password::from(PASSWORD)).into(), EncoderMethod::LZMA2.into()]);
+    }
+    w.set_encrypt_header(matches!(variant, SevenZ::EncryptedHeader));
+    w.push_archive_entry::<&[u8]>(ArchiveEntry::new_directory("docs"), None).map_err(err)?;
+    let files = multi_files();
+    if let SevenZ::Solid = variant {
+        let entries = files.iter().map(|(n, _)| ArchiveEntry::new_file(n)).collect();
+        let readers = files.iter().map(|(_, d)| d.as_slice().into()).collect();
+        w.push_archive_entries(entries, readers).map_err(err)?;
+    } else {
+        for (name, data) in &files {
+            w.push_archive_entry(ArchiveEntry::new_file(name), Some(data.as_slice())).map_err(err)?;
+        }
+    }
+    w.finish()?;
+    Ok(())
+}
+
+/// Compression for tar and single-file fixtures.
+#[derive(Clone, Copy, Debug)]
+pub enum Pack {
+    None,
+    Gzip,
+    Bzip2,
+    Xz,
+    Zstd,
+}
+
+fn packed(path: &Path, pack: Pack) -> std::io::Result<Box<dyn Write>> {
+    let f = BufWriter::new(File::create(path)?);
+    Ok(match pack {
+        Pack::None => Box::new(f),
+        Pack::Gzip => Box::new(flate2::write::GzEncoder::new(f, flate2::Compression::fast())),
+        Pack::Bzip2 => Box::new(bzip2::write::BzEncoder::new(f, bzip2::Compression::fast())),
+        Pack::Xz => Box::new(lzma_rust2::XzWriter::new(f, lzma_rust2::XzOptions::with_preset(1))?.auto_finish()),
+        Pack::Zstd => Box::new(zstd::stream::write::Encoder::new(f, 1)?.auto_finish()),
+    })
+}
+
+/// A tar of `multi_files()` (plus a folder entry and a symlink), compressed with `pack`.
+pub fn tar(path: &Path, pack: Pack) -> std::io::Result<()> {
+    let mut b = tar::Builder::new(packed(path, pack)?);
+    let mtime = 1_577_934_246; // 2020-01-02 03:04:06 UTC
+    let mut dir = tar::Header::new_gnu();
+    dir.set_entry_type(tar::EntryType::Directory);
+    dir.set_mode(0o755);
+    dir.set_mtime(mtime);
+    dir.set_size(0);
+    b.append_data(&mut dir, "docs/", std::io::empty())?;
+    for (name, data) in multi_files() {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(0o644);
+        h.set_mtime(mtime);
+        b.append_data(&mut h, name, data.as_slice())?;
+    }
+    let mut link = tar::Header::new_gnu();
+    link.set_entry_type(tar::EntryType::Symlink);
+    link.set_size(0);
+    link.set_mtime(mtime);
+    b.append_link(&mut link, "link-to-top", "top.txt")?;
+    b.into_inner()?.flush()
+}
+
+pub const SINGLE_TEXT: &[u8] = b"just one compressed file\n";
+
+/// One compressed file (not an archive), e.g. `notes.txt.gz`.
+pub fn single(path: &Path, pack: Pack) -> std::io::Result<()> {
+    let mut w = packed(path, pack)?;
+    w.write_all(SINGLE_TEXT)?;
+    w.flush()
+}

@@ -44,6 +44,33 @@
         "name": "ZIP archive",
         "description": "ZIP archive",
         "role": "Viewer"
+      },
+      {
+        "ext": [
+          "7z"
+        ],
+        "name": "7z archive",
+        "description": "7-Zip archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "rar"
+        ],
+        "name": "RAR archive",
+        "description": "RAR archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "tar",
+          "tgz",
+          "tbz2",
+          "txz"
+        ],
+        "name": "TAR archive",
+        "description": "TAR archive",
+        "role": "Viewer"
       }
     ],
     "windows": {

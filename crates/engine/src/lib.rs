@@ -3,6 +3,7 @@
 mod archive;
 mod error;
 mod extract;
+mod formats;
 mod parts;
 mod paths;
 mod progress;

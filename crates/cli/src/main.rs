@@ -13,14 +13,15 @@ fn main() -> ExitCode {
             if i < args.len() { args.remove(i) } else { String::new() }
         })
     };
-    let password = take("--password").map(String::into_bytes);
+    let password_text = take("--password");
+    let password = password_text.clone().map(String::into_bytes);
     let encoding = take("--encoding");
     let force = args.iter().position(|a| a == "--force").map(|i| args.remove(i)).is_some();
     let (Some(cmd), Some(path)) = (args.first(), args.get(1)) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let mut archive = match Archive::open_with(path, &OpenOptions { encoding }) {
+    let mut archive = match Archive::open_with(path, &OpenOptions { encoding, password: password_text }) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("Cannot open {path}: {e}");

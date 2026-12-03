@@ -17,6 +17,8 @@ export interface ArchiveInfo {
   recovered: boolean;
   /** Number of files a split archive is made of (1 if not split). */
   parts: number;
+  /** "ZIP", "7z", "RAR", "TAR + gzip", ... */
+  format: string;
   entries: EntryRow[];
 }
 
@@ -47,8 +49,13 @@ export interface ReportMsg {
   bombWarning: string | null;
 }
 
-/** `encoding`: WHATWG label for non-UTF-8 names, or null for the ZIP default (CP437). */
-export const openArchive = (path: string, encoding: string | null = null) => invoke<ArchiveInfo>("open_archive", { path, encoding });
+/** `encoding`: WHATWG label for non-UTF-8 names, or null for the ZIP default (CP437).
+ *  `password`: for 7z/RAR archives whose file list is encrypted. */
+export const openArchive = (path: string, encoding: string | null = null, password: string | null = null) =>
+  invoke<ArchiveInfo>("open_archive", { path, encoding, password });
+
+/** Errors from `openArchive` that mean "ask for the password and try again". */
+export const PASSWORD_ERRORS = ["A password is required", "Wrong password"];
 
 /** Filename encodings offered for archives made on non-UTF-8 systems. */
 export const ENCODINGS: { label: string | null; name: string }[] = [
@@ -121,6 +128,6 @@ export function formatBytes(n: number): string {
 /** Show the system's open-file dialog for an archive; null if cancelled. */
 export async function pickArchive(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const path = await open({ multiple: false, directory: false, filters: [{ name: "ZIP archives", extensions: ["zip", "jar", "apk", "z01", "001"] }, { name: "All files", extensions: ["*"] }] });
+  const path = await open({ multiple: false, directory: false, filters: [{ name: "Archives", extensions: ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "tzst", "jar", "apk", "z01", "001"] }, { name: "All files", extensions: ["*"] }] });
   return typeof path === "string" ? path : null;
 }

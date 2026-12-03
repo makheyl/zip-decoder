@@ -96,6 +96,8 @@ struct ArchiveInfo {
     recovered: bool,
     /// Number of files a split archive is made of (1 if not split).
     parts: usize,
+    /// "ZIP", "7z", "RAR", "TAR + gzip", ...
+    format: String,
     entries: Vec<EntryRow>,
 }
 
@@ -138,10 +140,10 @@ fn busy<T>(_: T) -> String {
 }
 
 #[tauri::command]
-async fn open_archive(state: State<'_, AppState>, path: String, encoding: Option<String>) -> Result<ArchiveInfo, String> {
+async fn open_archive(state: State<'_, AppState>, path: String, encoding: Option<String>, password: Option<String>) -> Result<ArchiveInfo, String> {
     let slot = state.archive.clone();
     spawn_blocking(move || {
-        let archive = Archive::open_with(&path, &OpenOptions { encoding }).map_err(|e| {
+        let archive = Archive::open_with(&path, &OpenOptions { encoding, password }).map_err(|e| {
             tracing::warn!(%path, error = %e, "could not open archive");
             e.to_string()
         })?;
@@ -157,6 +159,7 @@ async fn open_archive(state: State<'_, AppState>, path: String, encoding: Option
             comment: s.comment.clone(),
             recovered: s.recovered,
             parts: s.parts,
+            format: s.format.clone(),
             entries: archive
                 .entries()
                 .iter()

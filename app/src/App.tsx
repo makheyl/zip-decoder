@@ -20,7 +20,7 @@ type Question = { kind: "conflict"; name: string } | { kind: "password"; name: s
 export type JobMode = "extract" | "test";
 
 type Screen =
-  | { kind: "home"; error?: string }
+  | { kind: "home"; error?: string; askPassword?: { path: string; enc: string | null; wrong: boolean } }
   | { kind: "archive"; info: ArchiveInfo; error?: string; bombWarning?: string }
   | { kind: "progress"; mode: JobMode; info: ArchiveInfo; progress?: ProgressMsg; question?: Question; cancelling: boolean }
   | { kind: "done"; mode: JobMode; info: ArchiveInfo; report: ReportMsg };
@@ -35,15 +35,19 @@ export default function App() {
   const [encoding, setEncoding] = useState<string | null>(null);
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  // Password given to open the current archive (7z/RAR with an encrypted file list).
+  const openPassword = useRef<{ path: string; password: string } | null>(null);
 
   /** Open an archive. Re-opening the same one with another `enc` keeps the destination and selection. */
-  const openPath = async (path: string, enc: string | null = null) => {
+  const openPath = async (path: string, enc: string | null = null, password?: string) => {
     if (screenRef.current.kind === "progress") return;
     const current = screenRef.current;
     const reopening = current.kind === "archive" && current.info.path === path;
     setOpening(true);
     try {
-      const info = await api.openArchive(path, enc);
+      const pw = password ?? (openPassword.current?.path === path ? openPassword.current.password : null);
+      const info = await api.openArchive(path, enc, pw);
+      openPassword.current = pw ? { path, password: pw } : null;
       setEncoding(enc);
       if (!reopening) {
         setDest(info.defaultDest);
@@ -52,7 +56,12 @@ export default function App() {
       setRecents(addRecent({ path: info.path, name: info.name }));
       setScreen({ kind: "archive", info });
     } catch (e) {
-      setScreen({ kind: "home", error: api.errorText(e) });
+      const text = api.errorText(e);
+      if (api.PASSWORD_ERRORS.includes(text)) {
+        setScreen({ kind: "home", askPassword: { path, enc, wrong: password !== undefined } });
+      } else {
+        setScreen({ kind: "home", error: text });
+      }
     } finally {
       setOpening(false);
     }
@@ -134,7 +143,24 @@ export default function App() {
 
   switch (screen.kind) {
     case "home":
-      return <Home onPick={pickAndOpen} onOpen={openPath} busy={opening} error={screen.error} recents={recents} onRecentsChange={setRecents} />;
+      return (
+        <>
+          <Home onPick={pickAndOpen} onOpen={(p) => openPath(p)} busy={opening} error={screen.error} recents={recents} onRecentsChange={setRecents} />
+          {screen.askPassword && (
+            <PasswordDialog
+              key={String(screen.askPassword.wrong)}
+              name={screen.askPassword.path.split(/[\\/]/).pop() ?? ""}
+              wrong={screen.askPassword.wrong}
+              skipLabel="Cancel"
+              onSubmit={(pw) => {
+                const ask = screen.askPassword!;
+                if (pw === null) setScreen({ kind: "home" });
+                else openPath(ask.path, ask.enc, pw);
+              }}
+            />
+          )}
+        </>
+      );
     case "archive":
       return (
         <>

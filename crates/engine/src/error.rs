@@ -6,7 +6,7 @@ use zip::result::ZipError;
 pub enum EngineError {
     #[error("File error: {0}")]
     Io(#[from] io::Error),
-    #[error("Not a valid ZIP archive, or the archive is damaged: {0}")]
+    #[error("Not a supported archive (ZIP, 7z, RAR, TAR), or it is damaged: {0}")]
     Invalid(String),
     #[error("Unsupported: {0}")]
     Unsupported(String),
@@ -14,6 +14,8 @@ pub enum EngineError {
     PasswordRequired,
     #[error("Wrong password")]
     InvalidPassword,
+    #[error("Wrong password, or the data is corrupted")]
+    WrongPasswordOrCorrupt,
     #[error("Checksum mismatch: the data is corrupted")]
     ChecksumMismatch,
     #[error("Data is damaged: {0}")]

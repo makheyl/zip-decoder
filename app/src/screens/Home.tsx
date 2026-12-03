@@ -28,7 +28,8 @@ export function Home({ onPick, onOpen, busy, error, recents, onRecentsChange }: 
       </div>
       <div className="dropzone">
         <div className="drop-icon" aria-hidden>🗜️</div>
-        <h1>Drop a ZIP archive here</h1>
+        <h1>Drop an archive here</h1>
+        <p className="muted formats">ZIP · 7z · RAR · TAR · gzip · bzip2 · xz · zstd</p>
         <p className="muted">or</p>
         <button className="primary" onClick={onPick} disabled={busy} title="Ctrl+O">
           {busy ? "Opening…" : "Open archive"}

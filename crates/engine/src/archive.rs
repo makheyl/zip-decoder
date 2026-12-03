@@ -1,4 +1,5 @@
 use crate::EngineError;
+use crate::formats::{self, Kind, Seq};
 use crate::parts::{MultiFile, SplitKind, find_parts};
 use chrono::NaiveDateTime;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
@@ -19,6 +20,8 @@ pub struct EntryMeta {
     /// As stored in the archive: local time, 2-second precision.
     pub modified: Option<NaiveDateTime>,
     pub crc32: u32,
+    /// Listed but never extracted, with the reason (tar links, 7z deletion markers).
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -35,6 +38,8 @@ pub struct Summary {
     pub recovered: bool,
     /// Number of files the archive is split into (1 for a normal archive).
     pub parts: usize,
+    /// "ZIP", "7z", "RAR", "TAR", "TAR + gzip", "gzip", ...
+    pub format: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -42,6 +47,9 @@ pub struct OpenOptions {
     /// Encoding for names that aren't valid UTF-8, as a WHATWG label ("shift_jis", "gbk",
     /// "big5", "euc-kr", "windows-1251", ...). `None` means CP437, the ZIP default.
     pub encoding: Option<String>,
+    /// For archives whose file list itself is encrypted (7z, RAR). Opening one without it fails
+    /// with [`EngineError::PasswordRequired`]; it is also used for extraction.
+    pub password: Option<String>,
 }
 
 /// Where entry data is read from.
@@ -50,6 +58,8 @@ pub(crate) enum Source {
     Index(ZipArchive<BufReader<MultiFile>>),
     /// Damaged archive: entries found by scanning for local headers; one offset per entry.
     Scan { file: BufReader<MultiFile>, offsets: Vec<u64> },
+    /// 7z, RAR, TAR and single compressed files: read in archive order.
+    Seq(Seq),
 }
 
 pub struct Archive {
@@ -58,6 +68,8 @@ pub struct Archive {
     pub(crate) source: Source,
     pub(crate) entries: Vec<EntryMeta>,
     summary: Summary,
+    /// Password given when opening; the default for extraction.
+    pub(crate) open_password: Option<Vec<u8>>,
 }
 
 /// Warn before extracting when the output would be at least this big...
@@ -86,6 +98,21 @@ impl Archive {
         let (kind, parts) = find_parts(&path)?;
         let reader = MultiFile::open(&parts)?;
         let archive_size = reader.len();
+        let open_password = opts.password.as_ref().map(|p| p.as_bytes().to_vec());
+
+        let format = formats::detect(&parts)?;
+        if format != Kind::Zip {
+            let parts_count = parts.len();
+            let (seq, entries, damaged) = formats::open(format, parts, open_password.as_deref(), encoding)?;
+            let summary = summarize(&entries, archive_size, String::new(), damaged, parts_count, format.label());
+            tracing::info!(path = %path.display(), entries = entries.len(), format = %summary.format, "opened archive");
+            // A single compressed file (`notes.txt.gz`) unpacks next to itself, as gunzip does.
+            let dest = match format {
+                Kind::Single(_) => path.parent().map(Path::to_path_buf).unwrap_or_default(),
+                _ => dest_base(&path, kind),
+            };
+            return Ok(Self { dest_base: dest, path, source: Source::Seq(seq), entries, summary, open_password });
+        }
 
         // A spanned archive's index stores per-part offsets, which the zip crate can't follow;
         // its local headers are contiguous across parts, so scan those instead.
@@ -117,31 +144,10 @@ impl Archive {
             }
         };
 
-        let mut summary = Summary {
-            archive_size,
-            entry_count: entries.len(),
-            comment,
-            recovered: kind != SplitKind::Spanned && matches!(source, Source::Scan { .. }),
-            parts: parts.len(),
-            ..Summary::default()
-        };
-        for e in &entries {
-            if e.is_dir {
-                summary.dir_count += 1;
-            } else {
-                summary.file_count += 1;
-                summary.total_size += e.size;
-            }
-            summary.compressed_size += e.compressed_size;
-            summary.encrypted_count += e.encrypted as usize;
-        }
+        let recovered = kind != SplitKind::Spanned && matches!(source, Source::Scan { .. });
+        let summary = summarize(&entries, archive_size, comment, recovered, parts.len(), "ZIP".into());
         tracing::info!(path = %path.display(), entries = entries.len(), recovered = summary.recovered, "opened archive");
-        // `photos.zip.001` and `photos.z01` both extract to `photos`.
-        let dest_base = match kind {
-            SplitKind::Concat => path.with_extension("").with_extension(""),
-            _ => path.with_extension(""),
-        };
-        Ok(Self { path, dest_base, source, entries, summary })
+        Ok(Self { dest_base: dest_base(&path, kind), path, source, entries, summary, open_password })
     }
 
     pub fn path(&self) -> &Path {
@@ -196,6 +202,34 @@ impl Archive {
     }
 }
 
+fn summarize(entries: &[EntryMeta], archive_size: u64, comment: String, recovered: bool, parts: usize, format: String) -> Summary {
+    let mut s = Summary { archive_size, entry_count: entries.len(), comment, recovered, parts, format, ..Summary::default() };
+    for e in entries {
+        if e.is_dir {
+            s.dir_count += 1;
+        } else {
+            s.file_count += 1;
+            s.total_size += e.size;
+        }
+        s.compressed_size += e.compressed_size;
+        s.encrypted_count += e.encrypted as usize;
+    }
+    s
+}
+
+/// Folder to extract into by default: next to the archive, named after it. `photos.zip.001`,
+/// `photos.z01` and `photos.tar.gz` all give `photos`.
+fn dest_base(path: &Path, kind: SplitKind) -> PathBuf {
+    let mut p = path.with_extension("");
+    if kind == SplitKind::Concat {
+        p = p.with_extension("");
+    }
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tar")) {
+        p = p.with_extension("");
+    }
+    p
+}
+
 fn meta_from(index: usize, name: String, e: &impl HasZipMetadata) -> EntryMeta {
     let d = e.get_metadata();
     EntryMeta {
@@ -208,11 +242,12 @@ fn meta_from(index: usize, name: String, e: &impl HasZipMetadata) -> EntryMeta {
         modified: d.last_modified_time.and_then(to_naive),
         crc32: d.crc32,
         name,
+        skip_reason: None,
     }
 }
 
 /// UTF-8 names stay as they are; others use the override encoding, or the zip crate's CP437.
-fn decode_name(raw: &[u8], zip_decoded: Option<&str>, encoding: Option<&'static encoding_rs::Encoding>) -> String {
+pub(crate) fn decode_name(raw: &[u8], zip_decoded: Option<&str>, encoding: Option<&'static encoding_rs::Encoding>) -> String {
     match (std::str::from_utf8(raw), encoding, zip_decoded) {
         (Ok(s), _, _) => s.to_owned(),
         (Err(_), Some(enc), _) => enc.decode_without_bom_handling(raw).0.into_owned(),
@@ -282,7 +317,7 @@ impl<R: Read> Read for Counting<R> {
     }
 }
 
-fn to_naive(d: zip::DateTime) -> Option<NaiveDateTime> {
+pub(crate) fn to_naive(d: zip::DateTime) -> Option<NaiveDateTime> {
     chrono::NaiveDate::from_ymd_opt(d.year().into(), d.month().into(), d.day().into())?
         .and_hms_opt(d.hour().into(), d.minute().into(), d.second().into())
 }

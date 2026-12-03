@@ -229,3 +229,4 @@ button.recent {
 button.recent span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.recent .muted { font-size: 0.8rem; }
 .home-footer { position: absolute; bottom: 0.75rem; }
+.dropzone .formats { font-size: 0.85rem; margin: 0; }

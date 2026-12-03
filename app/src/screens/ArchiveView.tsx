@@ -63,6 +63,7 @@ export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChan
         </button>
       </header>
       <section className="summary" aria-label="Archive summary">
+        <div><span className="muted">Format</span> {info.format}</div>
         <div><span className="muted">Files</span> {info.fileCount.toLocaleString()}</div>
         <div><span className="muted">Folders</span> {tree.dirCount.toLocaleString()}</div>
         <div><span className="muted">Size</span> {formatBytes(info.totalSize)}</div>
@@ -87,7 +88,7 @@ export function ArchiveView({ info, dest, onDestChange, selected, onSelectedChan
       </section>
       {info.recovered && (
         <p className="warning" role="status">
-          This archive is damaged: its index is missing, so these files were found by scanning it. Some may be incomplete or fail to extract.
+          This archive is damaged. Only the files that could be read are listed, and some may be incomplete or fail to extract.
         </p>
       )}
       {error && <p className="error" role="alert">{error}</p>}

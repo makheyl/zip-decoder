@@ -19,6 +19,10 @@ fn main() -> zip::result::ZipResult<()> {
     gen_fixtures::bomb(&dir.join("bomb_1g.zip"))?;
     gen_fixtures::split_concat(dir, "split_concat", 400)?;
     gen_fixtures::split_spanned(dir, "split_spanned", 400)?;
+    gen_fixtures::sevenz(&dir.join("solid.7z"), gen_fixtures::SevenZ::Solid)?;
+    gen_fixtures::sevenz(&dir.join("encrypted.7z"), gen_fixtures::SevenZ::Encrypted)?;
+    gen_fixtures::tar(&dir.join("photos.tar.gz"), gen_fixtures::Pack::Gzip)?;
+    gen_fixtures::single(&dir.join("notes.txt.xz"), gen_fixtures::Pack::Xz)?;
     if std::env::args().any(|a| a == "--large") {
         gen_fixtures::zip64_large(&dir.join("zip64_4_5g.zip"), 4_608 << 20)?;
     }
