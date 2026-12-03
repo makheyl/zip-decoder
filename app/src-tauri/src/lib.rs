@@ -1,14 +1,78 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
-use zipdec_engine::{Archive, CancelToken, ConflictPolicy, ExtractRequest, Issue, Progress, Report};
+use zipdec_engine::{Archive, CancelToken, ConflictChoice, ConflictPolicy, ExtractRequest, Issue, Progress, Prompter, Report};
 
 #[derive(Default)]
 struct AppState {
     archive: Arc<Mutex<Option<Archive>>>,
     cancel: Mutex<CancelToken>,
+    /// Where the UI's answers to the running job's questions go.
+    answers: Mutex<Option<Sender<Answer>>>,
+}
+
+/// Everything a running job tells the window.
+#[derive(Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum JobEvent {
+    Progress(ProgressMsg),
+    AskConflict { name: String },
+    AskPassword { name: String, wrong: bool },
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+enum ConflictAction {
+    Overwrite,
+    Skip,
+    Rename,
+}
+
+/// The window's answer to a question. `Cancel` (or a closed channel) unblocks any question.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Answer {
+    Conflict {
+        action: ConflictAction,
+        #[serde(rename = "applyToAll")]
+        apply_to_all: bool,
+    },
+    Password { password: Option<String> },
+    Cancel,
+}
+
+/// Asks the window and blocks the worker thread until it answers.
+struct UiPrompter {
+    events: Channel<JobEvent>,
+    answers: Receiver<Answer>,
+}
+
+impl Prompter for UiPrompter {
+    fn conflict(&self, name: &str) -> Option<ConflictChoice> {
+        self.events.send(JobEvent::AskConflict { name: name.into() }).ok()?;
+        match self.answers.recv() {
+            Ok(Answer::Conflict { action, apply_to_all }) => {
+                let policy = match action {
+                    ConflictAction::Overwrite => ConflictPolicy::Overwrite,
+                    ConflictAction::Skip => ConflictPolicy::Skip,
+                    ConflictAction::Rename => ConflictPolicy::Rename,
+                };
+                Some(ConflictChoice { policy, apply_to_all })
+            }
+            _ => None,
+        }
+    }
+
+    fn password(&self, name: &str, wrong: bool) -> Option<Vec<u8>> {
+        self.events.send(JobEvent::AskPassword { name: name.into(), wrong }).ok()?;
+        match self.answers.recv() {
+            Ok(Answer::Password { password: Some(p) }) => Some(p.into_bytes()),
+            _ => None,
+        }
+    }
 }
 
 /// One entry as a compact array: [name, size, compressed, method, encrypted, isDir, modified].
@@ -98,31 +162,48 @@ async fn open_archive(state: State<'_, AppState>, path: String) -> Result<Archiv
     .map_err(|e| e.to_string())?
 }
 
+/// Extract `selection` (entry indices; `None` = all) into `dest`, asking the window about
+/// passwords and existing files through `on_event`.
 #[tauri::command]
-async fn extract_all(state: State<'_, AppState>, dest: String, on_progress: Channel<ProgressMsg>) -> Result<ReportMsg, String> {
+async fn extract(
+    state: State<'_, AppState>,
+    dest: String,
+    selection: Option<Vec<usize>>,
+    on_event: Channel<JobEvent>,
+) -> Result<ReportMsg, String> {
     let slot = state.archive.clone();
     let cancel = CancelToken::default();
     *state.cancel.lock().unwrap() = cancel.clone();
+    let (tx, rx) = mpsc::channel();
+    *state.answers.lock().unwrap() = Some(tx);
     spawn_blocking(move || {
         let mut guard = slot.try_lock().map_err(busy)?;
         let archive = guard.as_mut().ok_or("No archive is open.")?;
         let sink = |p: &Progress| {
-            let _ = on_progress.send(ProgressMsg {
+            let _ = on_event.send(JobEvent::Progress(ProgressMsg {
                 bytes_done: p.bytes_done,
                 bytes_total: p.bytes_total,
                 entries_done: p.entries_done,
                 entries_total: p.entries_total,
                 current: p.current.clone(),
                 elapsed_ms: p.elapsed.as_millis() as u64,
-            });
+            }));
         };
-        // shortcut: never overwrites (renames instead) until the Phase 3 conflict dialog exists.
-        let req = ExtractRequest { dest: dest.clone().into(), conflict: ConflictPolicy::Rename, ..Default::default() };
-        let r: Report = archive.extract(&req, &sink, &cancel);
+        let prompter = UiPrompter { events: on_event.clone(), answers: rx };
+        let req = ExtractRequest { dest: dest.clone().into(), selection, conflict: ConflictPolicy::Ask, ..Default::default() };
+        let r: Report = archive.extract(&req, &sink, &cancel, &prompter);
         Ok(ReportMsg { ok: r.ok, skipped: issues(r.skipped), failed: issues(r.failed), cancelled: r.cancelled, bytes: r.bytes, dest })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The window's answer to the running job's latest question.
+#[tauri::command]
+fn answer(state: State<'_, AppState>, answer: Answer) {
+    if let Some(tx) = state.answers.lock().unwrap().as_ref() {
+        let _ = tx.send(answer);
+    }
 }
 
 /// Archive passed on the command line (Open with / double-click on a .zip), if any.
@@ -134,6 +215,10 @@ fn initial_path() -> Option<String> {
 #[tauri::command]
 fn cancel(state: State<'_, AppState>) {
     state.cancel.lock().unwrap().cancel();
+    // Unblock a question the job may be waiting on.
+    if let Some(tx) = state.answers.lock().unwrap().as_ref() {
+        let _ = tx.send(Answer::Cancel);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -142,7 +227,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open_archive, extract_all, cancel, initial_path])
+        .invoke_handler(tauri::generate_handler![open_archive, extract, answer, cancel, initial_path])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

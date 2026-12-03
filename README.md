@@ -2,7 +2,7 @@
 
 A tool for opening and extracting compressed archives — ZIP, RAR, 7z and other common formats — from one place.
 
-> **Status:** early development. The engine, a dev CLI and a basic desktop app (open, browse, extract all, progress, cancel) work.
+> **Status:** early development. The engine, a dev CLI and a desktop app (open, browse, select, extract with progress and cancel, password and file-conflict prompts) work.
 
 ## Build and test
 

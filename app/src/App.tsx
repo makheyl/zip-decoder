@@ -6,17 +6,25 @@ import { Home } from "./screens/Home";
 import { ArchiveView } from "./screens/ArchiveView";
 import { ProgressView } from "./screens/ProgressView";
 import { Done } from "./screens/Done";
+import { PasswordDialog } from "./components/PasswordDialog";
+import { ConflictDialog } from "./components/ConflictDialog";
 import "./App.css";
+
+/** A question the running job is waiting on. */
+type Question = { kind: "conflict"; name: string } | { kind: "password"; name: string; wrong: boolean };
 
 type Screen =
   | { kind: "home"; error?: string }
   | { kind: "archive"; info: ArchiveInfo; error?: string }
-  | { kind: "progress"; info: ArchiveInfo; progress?: ProgressMsg; cancelling: boolean }
+  | { kind: "progress"; info: ArchiveInfo; progress?: ProgressMsg; question?: Question; cancelling: boolean }
   | { kind: "done"; info: ArchiveInfo; report: ReportMsg };
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ kind: "home" });
   const [opening, setOpening] = useState(false);
+  // Per-archive choices; kept while moving between the archive, progress and results screens.
+  const [dest, setDest] = useState("");
+  const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const screenRef = useRef(screen);
   screenRef.current = screen;
 
@@ -24,7 +32,10 @@ export default function App() {
     if (screenRef.current.kind === "progress") return;
     setOpening(true);
     try {
-      setScreen({ kind: "archive", info: await api.openArchive(path) });
+      const info = await api.openArchive(path);
+      setDest(info.defaultDest);
+      setSelected(new Set());
+      setScreen({ kind: "archive", info });
     } catch (e) {
       setScreen({ kind: "home", error: api.errorText(e) });
     } finally {
@@ -32,20 +43,31 @@ export default function App() {
     }
   };
 
+  const updateProgress = (patch: Partial<Extract<Screen, { kind: "progress" }>>) =>
+    setScreen((s) => (s.kind === "progress" ? { ...s, ...patch } : s));
+
   const extract = async (info: ArchiveInfo) => {
     setScreen({ kind: "progress", info, cancelling: false });
+    const selection = selected.size > 0 ? [...selected].sort((a, b) => a - b) : null;
     try {
-      const report = await api.extractAll(info.defaultDest, (progress) =>
-        setScreen((s) => (s.kind === "progress" ? { ...s, progress } : s)),
-      );
+      const report = await api.extract(dest, selection, (e) => {
+        if (e.kind === "progress") updateProgress({ progress: e });
+        else if (e.kind === "askConflict") updateProgress({ question: { kind: "conflict", name: e.name } });
+        else updateProgress({ question: { kind: "password", name: e.name, wrong: e.wrong } });
+      });
       setScreen({ kind: "done", info, report });
     } catch (e) {
       setScreen({ kind: "archive", info, error: api.errorText(e) });
     }
   };
 
+  const reply = (a: api.Answer) => {
+    updateProgress({ question: undefined });
+    api.answer(a);
+  };
+
   const cancel = () => {
-    setScreen((s) => (s.kind === "progress" ? { ...s, cancelling: true } : s));
+    updateProgress({ cancelling: true, question: undefined });
     api.cancel();
   };
 
@@ -66,9 +88,32 @@ export default function App() {
     case "home":
       return <Home onOpen={openPath} busy={opening} error={screen.error} />;
     case "archive":
-      return <ArchiveView info={screen.info} error={screen.error} onExtract={() => extract(screen.info)} onClose={() => setScreen({ kind: "home" })} />;
-    case "progress":
-      return <ProgressView name={screen.info.name} progress={screen.progress} cancelling={screen.cancelling} onCancel={cancel} />;
+      return (
+        <ArchiveView
+          info={screen.info}
+          error={screen.error}
+          dest={dest}
+          onDestChange={setDest}
+          selected={selected}
+          onSelectedChange={setSelected}
+          onExtract={() => extract(screen.info)}
+          onClose={() => setScreen({ kind: "home" })}
+        />
+      );
+    case "progress": {
+      const q = screen.question;
+      return (
+        <>
+          <ProgressView name={screen.info.name} progress={screen.progress} cancelling={screen.cancelling} onCancel={cancel} />
+          {q?.kind === "password" && (
+            <PasswordDialog key={`${q.name}:${q.wrong}`} name={q.name} wrong={q.wrong} onSubmit={(password) => reply({ kind: "password", password })} />
+          )}
+          {q?.kind === "conflict" && (
+            <ConflictDialog key={q.name} name={q.name} onAnswer={(action, applyToAll) => reply({ kind: "conflict", action, applyToAll })} onCancel={cancel} />
+          )}
+        </>
+      );
+    }
     case "done":
       return <Done report={screen.report} onBack={() => setScreen({ kind: "archive", info: screen.info })} onHome={() => setScreen({ kind: "home" })} />;
   }

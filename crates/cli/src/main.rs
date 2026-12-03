@@ -36,10 +36,10 @@ fn main() -> ExitCode {
             println!("{} entries ({} files, {} folders), {} bytes -> {} compressed", s.entry_count, s.file_count, s.dir_count, s.total_size, s.compressed_size);
             return ExitCode::SUCCESS;
         }
-        "test" => archive.test(password.as_deref(), &progress, &cancel),
+        "test" => archive.test(password.as_deref(), &progress, &cancel, &()),
         "extract" => {
             let dest = args.get(2).map(Into::into).unwrap_or_else(|| archive.default_dest());
-            archive.extract(&ExtractRequest { dest, password, ..Default::default() }, &progress, &cancel)
+            archive.extract(&ExtractRequest { dest, password, ..Default::default() }, &progress, &cancel, &())
         }
         _ => {
             eprintln!("{USAGE}");

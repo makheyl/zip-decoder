@@ -81,6 +81,11 @@ impl<'a> Tracker<'a> {
         self.state.bytes_done
     }
 
+    /// Roll back bytes counted by a failed attempt that will be retried.
+    pub fn set_bytes_done(&mut self, n: u64) {
+        self.state.bytes_done = n;
+    }
+
     pub fn finish(&mut self) {
         self.emit();
     }

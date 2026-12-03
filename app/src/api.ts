@@ -41,11 +41,26 @@ export interface ReportMsg {
 
 export const openArchive = (path: string) => invoke<ArchiveInfo>("open_archive", { path });
 
-export function extractAll(dest: string, onProgress: (p: ProgressMsg) => void) {
-  const channel = new Channel<ProgressMsg>();
-  channel.onmessage = onProgress;
-  return invoke<ReportMsg>("extract_all", { dest, onProgress: channel });
+export type JobEvent =
+  | ({ kind: "progress" } & ProgressMsg)
+  | { kind: "askConflict"; name: string }
+  | { kind: "askPassword"; name: string; wrong: boolean };
+
+export type ConflictAction = "overwrite" | "skip" | "rename";
+
+export type Answer =
+  | { kind: "conflict"; action: ConflictAction; applyToAll: boolean }
+  | { kind: "password"; password: string | null }
+  | { kind: "cancel" };
+
+/** `selection`: entry indices, or null for everything. */
+export function extract(dest: string, selection: number[] | null, onEvent: (e: JobEvent) => void) {
+  const channel = new Channel<JobEvent>();
+  channel.onmessage = onEvent;
+  return invoke<ReportMsg>("extract", { dest, selection, onEvent: channel });
 }
+
+export const answer = (answer: Answer) => invoke<void>("answer", { answer });
 
 export const initialPath = () => invoke<string | null>("initial_path");
 

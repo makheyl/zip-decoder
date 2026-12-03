@@ -15,7 +15,7 @@ fn fixture(build: impl FnOnce(&Path) -> zip::result::ZipResult<()>) -> (TempDir,
 
 fn extract_to(archive: &mut Archive, dest: &Path, password: Option<&str>) -> Report {
     let req = ExtractRequest { dest: dest.into(), password: password.map(|p| p.as_bytes().to_vec()), ..Default::default() };
-    archive.extract(&req, &quiet, &CancelToken::default())
+    archive.extract(&req, &quiet, &CancelToken::default(), &())
 }
 
 /// Every file under `dir`, relative, sorted.
@@ -63,7 +63,7 @@ fn small_archive_lists_and_extracts_everything() {
 #[test]
 fn test_mode_verifies_without_writing() {
     let (_tmp, path) = fixture(gen_fixtures::small);
-    let r = Archive::open(&path).unwrap().test(None, &quiet, &CancelToken::default());
+    let r = Archive::open(&path).unwrap().test(None, &quiet, &CancelToken::default(), &());
     assert!(r.is_clean(), "{r:?}");
     assert_eq!(r.ok, 7);
 }
@@ -91,11 +91,11 @@ fn aes_and_zipcrypto_need_the_right_password() {
         assert_eq!(a.summary().encrypted_count, 1);
 
         let r = extract_to(&mut a, &tmp.path().join("none"), None);
-        assert_eq!(r.failed[0].reason, "A password is required");
+        assert_eq!(r.skipped[0].reason, "A password is required");
 
         let r = extract_to(&mut a, &tmp.path().join("wrong"), Some("nope"));
-        assert_eq!(r.failed.len(), 1);
-        assert!(r.failed[0].reason.contains("password"), "{r:?}");
+        assert_eq!(r.skipped.len(), 1);
+        assert!(r.skipped[0].reason.contains("password"), "{r:?}");
         assert!(walk(&tmp.path().join("wrong")).is_empty() || !tmp.path().join("wrong/secret.txt").exists());
 
         let dest = tmp.path().join("right");
@@ -148,7 +148,7 @@ fn cancel_stops_cleanly() {
     };
     let dest = tmp.path().join("out");
     let req = ExtractRequest { dest: dest.clone(), ..Default::default() };
-    let r = Archive::open(&path).unwrap().extract(&req, &cancel_on_first, &cancel);
+    let r = Archive::open(&path).unwrap().extract(&req, &cancel_on_first, &cancel, &());
     assert!(r.cancelled);
     assert!(r.ok < 5_000);
     assert!(!walk(&dest).iter().any(|p| p.ends_with(PART_SUFFIX)));
@@ -162,15 +162,15 @@ fn selection_and_conflict_policies() {
     let dest = tmp.path().join("out");
     let mut req = ExtractRequest { dest: dest.clone(), selection: Some(vec![idx]), ..Default::default() };
 
-    assert_eq!(a.extract(&req, &quiet, &CancelToken::default()).ok, 1);
+    assert_eq!(a.extract(&req, &quiet, &CancelToken::default(), &()).ok, 1);
     assert_eq!(walk(&dest), ["stored.txt"]);
 
     req.conflict = ConflictPolicy::Skip;
-    let r = a.extract(&req, &quiet, &CancelToken::default());
+    let r = a.extract(&req, &quiet, &CancelToken::default(), &());
     assert_eq!((r.ok, r.skipped.len()), (0, 1));
 
     req.conflict = ConflictPolicy::Rename;
-    a.extract(&req, &quiet, &CancelToken::default());
+    a.extract(&req, &quiet, &CancelToken::default(), &());
     assert_eq!(walk(&dest), ["stored (1).txt", "stored.txt"]);
 }
 
@@ -182,7 +182,7 @@ fn zip64_entry_over_4gib_streams() {
     let (_tmp, path) = fixture(|p| gen_fixtures::zip64_large(p, size));
     let mut a = Archive::open(&path).unwrap();
     assert_eq!(a.entries()[0].size, size);
-    let r = a.test(None, &quiet, &CancelToken::default());
+    let r = a.test(None, &quiet, &CancelToken::default(), &());
     assert!(r.is_clean(), "{r:?}");
     assert_eq!(r.bytes, size);
 }

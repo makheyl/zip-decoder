@@ -26,3 +26,14 @@ test("100k entries build quickly", () => {
   assert.equal(dirCount, 1000);
   assert.ok(performance.now() - t < 2000, "buildTree too slow");
 });
+
+test("selection helpers: totals, subtree entries, per-folder counts", async () => {
+  const { selectedCounts, subtreeEntries } = await import("../src/tree.ts");
+  const { root } = buildTree([row("a/", true), row("a/x.txt"), row("a/b/y.txt"), row("top.txt")]);
+  const a = root.children![0];
+  assert.equal(a.total, 3);
+  assert.deepEqual(subtreeEntries(a).sort(), [0, 1, 2]);
+  const counts = selectedCounts(root, new Set([2, 3]));
+  assert.equal(counts.get(a), 1);
+  assert.equal(counts.get(root), 2);
+});

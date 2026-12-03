@@ -7,6 +7,8 @@ export interface TreeNode {
   /** Index into ArchiveInfo.entries; folders implied by file paths have none. */
   entry?: number;
   children?: TreeNode[];
+  /** Folders: number of entries in the subtree (files and explicit folder entries). */
+  total?: number;
 }
 
 export interface VisibleRow {
@@ -52,6 +54,7 @@ export function buildTree(entries: EntryRow[]): Tree {
     n.children!.forEach((c) => c.isDir && sort(c));
   };
   sort(root);
+  countTotals(root);
   return { root, dirCount: dirs.size - 1 };
 }
 
@@ -67,4 +70,36 @@ export function visibleRows(root: TreeNode, expanded: Set<string>): VisibleRow[]
     }
   }
   return out;
+}
+
+function countTotals(n: TreeNode): number {
+  let total = n.entry !== undefined ? 1 : 0;
+  for (const c of n.children!) total += c.isDir ? countTotals(c) : 1;
+  n.total = total;
+  return total;
+}
+
+/** Entry indices in `node`'s subtree, including the node itself. */
+export function subtreeEntries(node: TreeNode): number[] {
+  const out: number[] = [];
+  const stack = [node];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (n.entry !== undefined) out.push(n.entry);
+    if (n.children) stack.push(...n.children);
+  }
+  return out;
+}
+
+/** For every folder, how many entries in its subtree are selected. One pass over the tree. */
+export function selectedCounts(root: TreeNode, selected: Set<number>): Map<TreeNode, number> {
+  const counts = new Map<TreeNode, number>();
+  const visit = (n: TreeNode): number => {
+    let c = n.entry !== undefined && selected.has(n.entry) ? 1 : 0;
+    for (const child of n.children!) c += child.isDir ? visit(child) : selected.has(child.entry!) ? 1 : 0;
+    counts.set(n, c);
+    return c;
+  };
+  visit(root);
+  return counts;
 }

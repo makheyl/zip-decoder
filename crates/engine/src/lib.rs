@@ -8,7 +8,7 @@ mod progress;
 
 pub use archive::{Archive, EntryMeta, Summary};
 pub use error::EngineError;
-pub use extract::{ConflictPolicy, ExtractRequest, Issue, Report};
+pub use extract::{ConflictChoice, ConflictPolicy, ExtractRequest, Issue, Prompter, Report};
 pub use progress::{CancelToken, Progress, ProgressSink};
 
 /// Suffix for files still being written; renamed away once an entry is complete.
